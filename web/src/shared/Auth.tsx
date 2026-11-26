@@ -230,6 +230,7 @@ export function Register() {
   const [f, setF] = useState({ name: '', phone: '', email: '', password: '', consent_terms: false, consent_privacy: false });
   const [ver, setVer] = useState<{ verification_id: string; dev_code?: string } | null>(null);
   const [code, setCode] = useState('');
+  const [semEmail, setSemEmail] = useState<string | null>(null);
   const a = useAction();
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const fieldErr = (k: string) => (a.error?.details as Record<string, string> | null)?.[k];
@@ -238,6 +239,25 @@ export function Register() {
     await s.signIn(token);
     nav(courier ? `${s.base}/candidatura` : s.base, { replace: true });
   };
+
+  if (semEmail) {
+    return (
+      <AuthPage variant="navy" title="Conta criada" sub="A tua conta LevaGo está pronta.">
+        <form
+          className="au-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            await done(semEmail);
+          }}
+        >
+          <Notice tone="warn">
+            Ainda não conseguimos enviar e-mails, por isso o e-mail não foi guardado. Entra sempre com o teu número de telemóvel.
+          </Notice>
+          <SubmitButton>Continuar</SubmitButton>
+        </form>
+      </AuthPage>
+    );
+  }
 
   if (ver) {
     return (
@@ -277,9 +297,10 @@ export function Register() {
         onSubmit={async (e) => {
           e.preventDefault();
           const r = await a.run(() =>
-            s.api.post<{ token?: string; verification_id?: string; dev_code?: string }>('/auth/register/start', { ...f, email: f.email.trim() || undefined, app: s.app }),
+            s.api.post<{ token?: string; verification_id?: string; dev_code?: string; email_not_saved?: boolean }>('/auth/register/start', { ...f, email: f.email.trim() || undefined, app: s.app }),
           );
-          if (r?.token) await done(r.token);
+          if (r?.token && r.email_not_saved) setSemEmail(r.token);
+          else if (r?.token) await done(r.token);
           else if (r?.verification_id) setVer({ verification_id: r.verification_id, dev_code: r.dev_code });
         }}
       >

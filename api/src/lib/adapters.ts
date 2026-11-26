@@ -98,6 +98,11 @@ export async function sendOtp(env: Env, phone: string, code: string): Promise<{ 
 }
 
 // ------------------------------------------------------------------ Email
+/** Há forma de enviar códigos por email? Em produção só com RESEND_API_KEY; fora dela o código é mostrado no ecrã. */
+export function emailConfigured(env: Env): boolean {
+  return Boolean(env.RESEND_API_KEY) || env.ENVIRONMENT !== 'production';
+}
+
 /** Envia o código por email (Resend). Sem chave configurada, o código só é devolvido fora de produção. */
 export async function sendEmailCode(env: Env, email: string, code: string, purpose: 'register' | 'reset'): Promise<{ delivered: boolean; devCode?: string }> {
   if (env.RESEND_API_KEY) {

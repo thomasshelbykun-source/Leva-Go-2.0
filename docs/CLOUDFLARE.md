@@ -21,6 +21,19 @@ As definições `nodejs_compat`, `ENVIRONMENT` e `CORS_ORIGINS` vêm do ficheiro
 
 Há mais 2 formas de publicar. Pode usar todas.
 
+## Envio de e-mails (códigos de confirmação)
+
+Sem e-mail configurado, o registo funciona na mesma: a conta é criada só com o telemóvel e o e-mail não é guardado.
+Para activar os códigos por e-mail:
+
+1. Crie uma conta em resend.com e confirme um domínio seu (Domains > Add domain, e junte os registos DNS que o Resend mostra).
+2. Crie uma chave em API Keys.
+3. Na Cloudflare, projecto `levago` > Settings > Variables and Secrets, junte `RESEND_API_KEY` (tipo Secret) com essa chave.
+4. Junte também `EMAIL_FROM` (tipo Text), por exemplo `LevaGo <nao-responder@SEU-DOMINIO>`. O domínio tem de ser o que confirmou no Resend.
+5. Faça Retry deployment.
+
+Se a chave ou o domínio estiverem errados, o registo continua a funcionar sem e-mail. O erro fica nos registos do Worker (linha `resend`).
+
 ## 1. Publicação automática (GitHub)
 
 Em cada envio para `main`, o GitHub publica a API e o site sozinho (`.github/workflows/cloudflare.yml`).
