@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { sendEmailCode } from '../lib/adapters.js';
+import { emailConfigured, sendEmailCode } from '../lib/adapters.js';
 import { addMinutes, ApiError, bad, conflict, need, normalizePhone, nowIso, one, parseJson, run, uuid, v, type AppName, type Env, type Role, type Vars } from '../lib/core.js';
 import { hashPassword, needsRehash, passwordProblem, randomDigits, sha256, verifyPassword } from '../lib/crypto.js';
 import { auditStmt, createSession, rateLimit, requireRole } from '../lib/services.js';
@@ -32,8 +32,11 @@ auth.post('/register/start', async (c) => {
   });
   const phone = normalizePhone(body.phone)!;
   const email = (body.email ?? '').trim().toLowerCase();
-  if (!email) {
-    await rateLimit(c.env.DB, `reg-ip:${c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? c.req.header('cf-connecting-ip') ?? 'local'}`, 10, 60);
+  const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? 'local';
+
+  /** Cria a conta já, sem email confirmado (não há SMS para confirmar o número). */
+  const createNow = async (extra: Record<string, unknown> = {}) => {
+    await rateLimit(c.env.DB, `reg-ip:${ip}`, 10, 60);
     if (await one(c.env.DB, 'SELECT 1 FROM users WHERE phone = ?', phone)) {
       throw conflict('telefone_em_uso', 'Este número já tem conta. Inicie sessão ou recupere a palavra-passe.');
     }
@@ -46,11 +49,17 @@ auth.post('/register/start', async (c) => {
       c.env.DB.prepare("INSERT INTO user_roles (user_id, role) VALUES (?, 'customer')").bind(userId),
     ]);
     const session = await createSession(c.env.DB, userId, body.app);
-    return c.json({ ...session, user: { id: userId, name: body.name, phone, roles: ['customer'] } }, 201);
-  }
+    return c.json({ ...session, ...extra, user: { id: userId, name: body.name, phone, roles: ['customer'] } }, 201);
+  };
+
+  if (!email) return createNow();
+  // Enquanto o envio de email não estiver activo (falta RESEND_API_KEY), o registo não pode ficar bloqueado:
+  // a conta é criada sem o email, porque não há forma de o confirmar. A pessoa entra com o telemóvel.
+  if (!emailConfigured(c.env)) return createNow({ email_not_saved: true });
+
   await rateLimit(c.env.DB, `otp:${phone}`, 5, 60);
   await rateLimit(c.env.DB, `otp-mail:${email}`, 5, 60);
-  await rateLimit(c.env.DB, `otp-ip:${c.req.header('cf-connecting-ip') ?? 'local'}`, 20, 60);
+  await rateLimit(c.env.DB, `otp-ip:${ip}`, 20, 60);
 
   const code = randomDigits(6);
   const id = uuid();
@@ -66,7 +75,17 @@ auth.post('/register/start', async (c) => {
   );
   // A resposta é igual exista ou não a conta, para não revelar números registados.
   const existing = await one(c.env.DB, 'SELECT 1 FROM users WHERE phone = ? OR lower(email) = ?', phone, email);
-  const sent = existing ? { delivered: false } : await sendEmailCode(c.env, email, code, 'register');
+  let sent: { delivered: boolean; devCode?: string } = { delivered: false };
+  if (!existing) {
+    try {
+      sent = await sendEmailCode(c.env, email, code, 'register');
+    } catch (e) {
+      // O fornecedor de email falhou (chave errada, domínio por confirmar no Resend…): não bloquear o registo.
+      if (!(e instanceof ApiError) || e.code !== 'email_indisponivel') throw e;
+      await run(c.env.DB, 'UPDATE phone_verifications SET used_at = ? WHERE id = ?', nowIso(), id);
+      return createNow({ email_not_saved: true });
+    }
+  }
   return c.json({ verification_id: id, expires_in_s: 600, channel: 'email', ...(sent.devCode ? { dev_code: sent.devCode } : {}) });
 });
 
