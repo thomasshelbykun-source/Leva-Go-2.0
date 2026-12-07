@@ -106,7 +106,9 @@ jobs:
         run: |
           mkdir -p pacotes
           cp -r web/dist pacotes/levago-site
-          npx wrangler pages functions build functions --outfile pacotes/levago-site/_worker.js --output-routes-path pacotes/levago-site/_routes.json --compatibility-date 2025-09-01 --compatibility-flags nodejs_compat
+          npx wrangler pages functions build functions --outdir "$RUNNER_TEMP/pages-worker" --output-routes-path pacotes/levago-site/_routes.json --compatibility-date 2025-09-01 --compatibility-flags nodejs_compat
+          test "$(find "$RUNNER_TEMP/pages-worker" -type f | wc -l)" -eq 1
+          cp "$RUNNER_TEMP/pages-worker/index.js" pacotes/levago-site/_worker.js
 
       - uses: actions/upload-artifact@v4
         with:

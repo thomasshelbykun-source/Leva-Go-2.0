@@ -70,12 +70,20 @@ jobs:
           python3 tool/sign_release.py
           flutter build apk --release --build-number="$GITHUB_RUN_NUMBER" --build-name="2.0.$GITHUB_RUN_NUMBER"
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          details=$("$signer" verify --print-certs build/app/outputs/flutter-apk/app-release.apk)
-          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$details")
-          expected=$(tr -d ':' <<< "$SIGNER_SHA256" | tr '[:upper:]' '[:lower:]')
-          [[ "$actual" =~ ^[0-9a-f]{64}$ ]]
-          test "$actual" = "$expected"
-          if grep -qi 'CN=Android Debug' <<< "$details"; then exit 1; fi
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          "$signer" verify --verbose --print-certs "$apk"
+          "$signer" verify --print-certs-pem "$apk" > "$RUNNER_TEMP/levago-certificates.txt"
+          openssl x509 -in "$RUNNER_TEMP/levago-certificates.txt" -outform DER -out "$RUNNER_TEMP/levago-signer.der"
+          actual=$(sha256sum "$RUNNER_TEMP/levago-signer.der" | cut -d' ' -f1)
+          expected=$(tr -d '[:space:]:' <<< "$SIGNER_SHA256" | tr '[:upper:]' '[:lower:]')
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::A impressão digital do APK difere do certificado configurado."
+            exit 1
+          fi
+          if openssl x509 -in "$RUNNER_TEMP/levago-certificates.txt" -noout -subject | grep -qi 'Android Debug'; then
+            echo "::error::O APK tem um certificado de depuração."
+            exit 1
+          fi
       - name: Activar aceleração do emulador
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
