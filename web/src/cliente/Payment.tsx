@@ -114,6 +114,7 @@ export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
   const start = async () => {
     const r = await a.run(() => api.post<Intent>('/payments/intents', { [kind === 'order' ? 'order_id' : 'subscription_id']: id, provider, msisdn }, idem));
     if (r) setIntent(r);
+    else void target.reload(true);
   };
 
   const sendRef = () =>
@@ -213,6 +214,12 @@ export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
                 {intent.provider === 'paysuite' && (intent.checkout_url
                   ? <a className="btn btn-primary" href={intent.checkout_url}>Abrir pagamento na PaySuite</a>
                   : <Notice>Estamos a confirmar a abertura do pagamento. Se a espera continuar, contacta o Apoio com a referência {intent.id}.</Notice>)}
+                {intent.provider === 'paysuite' && intent.checkout_url && (
+                  <Button busy={a.busy} onClick={() => a.run(async () => {
+                    await api.post(`/payments/intents/${intent.id}/check`, {});
+                    setIntent(await api.get<Intent>(`/payments/intents/${intent.id}`));
+                  })}>Já paguei · verificar estado</Button>
+                )}
                 {intent.provider === 'sandbox' && (
                   <>
                     <Notice tone="warn">Pagamento de teste: escolha o resultado.</Notice>

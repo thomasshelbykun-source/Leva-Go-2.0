@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths: ['mobile/**', '.github/workflows/apk.yml']
   workflow_dispatch:
+    inputs:
+      validar_apenas:
+        description: 'Testar o APK num emulador sem publicar uma versão.'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -44,14 +49,24 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           SIGNER_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+          VALIDAR_APENAS: ${{ inputs.validar_apenas }}
         run: |
           set -euo pipefail
           umask 077
           export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/levago-release.jks"
           trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
-          test -n "$KEYSTORE_B64"
-          test -n "$SIGNER_SHA256"
-          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          if [[ "$VALIDAR_APENAS" == "true" && -z "$KEYSTORE_B64" ]]; then
+            export ANDROID_KEY_ALIAS=teste
+            ANDROID_KEYSTORE_PASSWORD=$(openssl rand -hex 24)
+            export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            keytool -genkeypair -keystore "$ANDROID_KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD -alias "$ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 2 -dname "CN=LevaGo Teste"
+            SIGNER_SHA256=$(keytool -exportcert -keystore "$ANDROID_KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+            echo 'Emulador com certificado temporário de teste.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            test -n "$KEYSTORE_B64"
+            test -n "$SIGNER_SHA256"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          fi
           python3 tool/sign_release.py
           flutter build apk --release --build-number="$GITHUB_RUN_NUMBER" --build-name="2.0.$GITHUB_RUN_NUMBER"
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
@@ -73,14 +88,22 @@ jobs:
           arch: x86_64
           script: bash mobile/tool/test_apk.sh mobile/build/app/outputs/flutter-apk/app-release.apk
       - name: Renomear
+        if: inputs.validar_apenas != true
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk build/LevaGo-2.0.${{ github.run_number }}.apk
           mkdir -p build/latest && cp build/app/outputs/flutter-apk/app-release.apk build/latest/LevaGo.apk
       - uses: actions/upload-artifact@v4
+        if: inputs.validar_apenas != true
         with:
           name: LevaGo-apk
           path: mobile/build/LevaGo-2.0.${{ github.run_number }}.apk
+      - name: Verificar a plataforma que o APK abre
+        if: inputs.validar_apenas != true
+        run: |
+          curl --fail --silent --show-error --retry 3 https://levago.pages.dev/v1/config |
+            jq -e '.environment == "production" and .api_revision >= 6 and .payment_methods.paysuite == true and .limits.max_road_distance_m == 25000'
       - name: Publicar na página de versões
+        if: inputs.validar_apenas != true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-${{ github.run_number }}
@@ -94,6 +117,7 @@ jobs:
       # Endereço fixo para o botão «Baixar a app Android» do site:
       # https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/download/apk-latest/LevaGo.apk
       - name: Actualizar a versão fixa (apk-latest)
+        if: inputs.validar_apenas != true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest

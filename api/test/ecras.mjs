@@ -74,6 +74,8 @@ export async function testarEcras(ctx) {
       for (const title of ['Termos de Utilização', 'Política de Privacidade']) {
         await page.getByRole('link', {name:title}).click();
         await page.getByRole('heading', {name:title, exact:false}).waitFor();
+        ok(await page.locator('a[href="tel:+258842770696"]').count() === 1 &&
+          await page.locator('a[href="https://wa.me/258842770696"]').count() === 1, `Contactos públicos disponíveis em ${title}`);
         await page.getByRole('button', {name:'Voltar'}).click();
         ok(await nameField.inputValue() === 'Teste Formulário', `Registo preserva os dados ao ler ${title}`);
       }

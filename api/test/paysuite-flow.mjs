@@ -20,6 +20,10 @@ export async function testarPaySuite({ok, api, BASE, register, adminToken, admin
     const signature = createHmac('sha256','assinatura-de-teste').update(raw).digest('hex');
     const callback = (sig) => fetch(BASE + '/payments/webhook/paysuite',{method:'POST',body:raw,headers:{'X-Signature':sig}});
     ok((await callback('')).status === 403,'PaySuite exige confirmação assinada para ' + key);
+    if (key === 'subscription_id') {
+      const check = await post('/payments/intents/'+intent.data.id+'/check', {});
+      ok(check.data.status === 'succeeded', 'O cliente recupera a confirmação do pacote quando o webhook se atrasa');
+    }
     const replies = await Promise.all([callback(signature),callback(signature)]);
     ok(replies.every(r=>r.status === 200),'PaySuite aceita repetição do mesmo evento para ' + key);
     const subject = await api('GET', (key === 'order_id' ? '/orders/' : '/subscriptions/') + id,{token});

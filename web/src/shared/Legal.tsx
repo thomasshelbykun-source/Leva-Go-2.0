@@ -26,6 +26,8 @@ export function Legal({ kind, onBack = () => history.back() }: { kind: LegalKind
         <h2>Consulta, correcção e eliminação</h2>
         <p>Podes consultar e corrigir os dados de contacto em Perfil, pedir a eliminação da conta e contactar a equipa em Apoio. Os registos necessários para tratar entregas, pagamentos, reclamações e obrigações legais podem continuar conservados após o encerramento da conta.</p>
       </>}
+      <h2>Apoio LevaGo em Quelimane</h2>
+      <p>Para questões sobre entregas, pagamentos ou os teus dados, liga para <a href="tel:+258842770696">+258 84 277 0696</a> ou <a href="https://wa.me/258842770696">fala connosco pelo WhatsApp</a>.</p>
     </article>
   </main>;
 }

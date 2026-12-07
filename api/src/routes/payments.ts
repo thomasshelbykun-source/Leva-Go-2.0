@@ -1,9 +1,9 @@
-import { verifiedEvent } from '../lib/paysuite.js';
+import { paymentReference, verifiedEvent } from '../lib/paysuite.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
 import { ApiError, bad, forbidden, isProd, need, notFound, nowIso, one, parseJson, uuid, v, type Env, type Vars } from '../lib/core.js';
 import { hmacSha256, timingSafeEqual } from '../lib/crypto.js';
-import { notifyStmt, requireRole } from '../lib/services.js';
+import { notifyStmt, rateLimit, requireRole } from '../lib/services.js';
 
 const r = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -96,6 +96,7 @@ r.post('/webhook/:provider', async (c) => {
     if (!['payment.success','payment.failed'].includes(message?.event)) return c.json({ignored:true});
     const data = need<{id:string; reference:string}>(message.data ?? {}, {id:v.str(1,100),reference:v.str(1,50)});
     const verified = await verifiedEvent(c.env,data.id,data.reference);
+    if (!verified) throw new ApiError(503, 'pagamento_pendente', 'Aguarda a confirmação.');
     return c.json(await applyPaymentEvent(c.env.DB,verified,JSON.stringify(verified)));
   }
   if (!['sandbox', 'mpesa', 'emola'].includes(provider)) throw notFound();
@@ -111,6 +112,19 @@ r.post('/webhook/:provider', async (c) => {
     event_id: v.str(4, 100), intent_id: v.str(10, 64), status: v.oneOf('succeeded', 'failed'), amount_cents: v.int(1, 1e9), reason: v.optStr(300),
   });
   return c.json(await applyPaymentEvent(c.env.DB, ev, raw));
+});
+
+/** Permite confirmar um checkout conhecido quando a notificação do prestador se atrasa. */
+r.post('/intents/:id/check', async (c) => {
+  const u = requireRole(c, 'customer');
+  const intent = await one<{ id: string; status: string; provider_ref: string | null }>(
+    c.env.DB, "SELECT id,status,provider_ref FROM payment_intents WHERE id=? AND customer_id=? AND provider='paysuite'",
+    c.req.param('id'), u.id);
+  if (!intent) throw notFound();
+  if (intent.status !== 'pending' || !intent.provider_ref) return c.json({status: intent.status});
+  await rateLimit(c.env.DB, `paysuite-check:${intent.id}`, 4, 1);
+  const event = await verifiedEvent(c.env, intent.provider_ref, paymentReference(intent.id), true);
+  return c.json(event ? await applyPaymentEvent(c.env.DB, event, JSON.stringify(event)) : {status:'pending'});
 });
 
 /**

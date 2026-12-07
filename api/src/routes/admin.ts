@@ -838,7 +838,7 @@ r.put('/settings/:key', async (c) => {
   const b = need<{ value: Record<string, unknown>; reason: string }>(await c.req.json(), { value: (x) => (x && typeof x === 'object' && !Array.isArray(x) ? null : 'Valor inválido.'), ...reasonRule });
   if (key === 'limits') {
     const l = b.value as { max_weight_kg?: number; max_road_distance_m?: number };
-    // Peso aprovado: 15 kg no máximo. A distância segue a cobertura de Quelimane (teto técnico de 60 km).
+    // Peso aprovado: 15 kg no máximo. A distância segue a cobertura de Quelimane (máximo de 25 km por estrada).
     if (!(Number(l.max_weight_kg) > 0 && Number(l.max_weight_kg) <= 15 && Number.isInteger(l.max_road_distance_m) && Number(l.max_road_distance_m) > 0 && Number(l.max_road_distance_m) <= 25000)) throw bad('limites', 'O peso máximo é 15 kg e a distância máxima é 25 km por estrada.');
   }
   if (['payments', 'limits'].includes(key) && !u.roles.includes('super_admin')) throw forbidden('Só o super-administrador altera pagamentos e limites.');

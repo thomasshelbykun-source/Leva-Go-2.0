@@ -370,6 +370,14 @@ async function main() {
 
     console.log('Testes por função e por ecrã');
     const ids = await testarFuncoes({ api, ok, register, login, photo, adminSql, dbUrl, adminToken, admin2Token, cli, winner, orderId, orderBody, pc, BASE });
+    const phoneOnly = {name:'Conta SMS de teste', phone:'844222608', password:'conta-teste123',
+      app:'cliente', consent_terms:true, consent_privacy:true, legal_version:'2026-12-07'};
+    const sms = await api('POST','/auth/register/start',{body:phoneOnly});
+    const verified = await api('POST','/auth/register/verify',{body:{verification_id:sms.data.verification_id,code:sms.data.dev_code}});
+    ok(sms.data.channel === 'sms' && verified.status === 201, 'Registo apenas com telemóvel confirma o SMS');
+    const reset = await api('POST','/auth/reset/start',{body:{phone:phoneOnly.phone}});
+    const resetDone = await api('POST','/auth/reset/finish',{body:{verification_id:reset.data.verification_id,code:reset.data.dev_code,password:'nova-conta123'}});
+    ok(resetDone.status === 200, 'Conta sem e-mail recupera o acesso com o código SMS');
     if (!workers) await testarPaySuite({ok,api,BASE,register,adminToken,admin2Token,orderBody,A,B});
     if (process.env.E2E_SCREENS !== '0') {
       console.log('Testes de ecrã (browser)');

@@ -46,7 +46,7 @@ export async function createCheckout(env: Env, intent: Checkout) {
   return link.href;
 }
 
-export async function verifiedEvent(env: Env, providerId: string, reference: string) {
+export async function verifiedEvent(env: Env, providerId: string, reference: string, allowPending = false) {
   if (!/^LG[a-f0-9]{32}$/.test(reference)) throw bad('referencia', 'Referência inválida.');
   const intent = await one<{id:string; amount_cents:number; provider_ref:string|null}>(env.DB,
     "SELECT id,amount_cents,provider_ref FROM payment_intents WHERE provider='paysuite' AND replace(id,'-','')=?", reference.slice(2));
@@ -59,6 +59,7 @@ export async function verifiedEvent(env: Env, providerId: string, reference: str
     throw conflict('pagamento_divergente','A confirmação não corresponde ao pagamento.');
   }
   const status = data.status === 'completed' ? 'succeeded' : ['failed','cancelled','expired'].includes(data.status) ? 'failed' : null;
+  if (!status && allowPending) return null;
   if (!status) throw new ApiError(503,'pagamento_pendente','O pagamento ainda aguarda confirmação.');
   const bound = await run(env.DB, "UPDATE payment_intents SET provider_ref=? WHERE id=? AND (provider_ref IS NULL OR provider_ref=?)", providerId,intent.id,providerId);
   if (!bound.meta.changes) throw conflict('referencia','Referência já associada.');
