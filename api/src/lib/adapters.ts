@@ -91,7 +91,8 @@ export async function sendOtp(env: Env, phone: string, code: string): Promise<{ 
       headers: { 'content-type': 'application/json', authorization: `Bearer ${env.SMS_PROVIDER_KEY}` },
       body: JSON.stringify({ to: phone, text: `LevaGo: o seu código é ${code}. Não o partilhe.` }),
     });
-    return { delivered: res.ok };
+    if (!res.ok) throw new ApiError(503, 'sms_indisponivel', 'O envio de SMS falhou. Tenta novamente dentro de minutos.');
+    return { delivered: true };
   }
   if (env.ENVIRONMENT === 'production') throw new ApiError(503, 'sms_indisponivel', 'O envio de SMS ainda não está configurado.');
   return { delivered: false, devCode: code };

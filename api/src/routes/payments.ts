@@ -1,8 +1,9 @@
-import type { Db } from '../lib/db.js';
+import { verifiedEvent } from '../lib/paysuite.js';
+import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
 import { ApiError, bad, forbidden, isProd, need, notFound, nowIso, one, parseJson, uuid, v, type Env, type Vars } from '../lib/core.js';
 import { hmacSha256, timingSafeEqual } from '../lib/crypto.js';
-import { guardedBatch, notifyStmt, requireRole, transition, type OrderRow } from '../lib/services.js';
+import { notifyStmt, requireRole } from '../lib/services.js';
 
 const r = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -25,58 +26,78 @@ export async function applyPaymentEvent(db: Db, ev: ProviderEvent, raw: string) 
   if (!pi) throw notFound('Tentativa de pagamento desconhecida.');
   if (ev.amount_cents !== pi.amount_cents) throw bad('valor_divergente', 'O valor do evento não coincide com a cobrança.');
 
-  const recorded = await guardedBatch(
-    db,
-    db.prepare("INSERT INTO payment_transactions (id, intent_id, provider_event_id, kind, status, amount_cents, raw) VALUES (?,?,?, 'charge', ?, ?, ?) ON CONFLICT DO NOTHING").bind(
-      uuid(), pi.id, ev.event_id, ev.status, ev.amount_cents, raw.slice(0, 4000),
-    ),
-    [],
-  );
-  if (!recorded) return { duplicate: true, status: pi.status };
-  if (pi.status !== 'pending') return { duplicate: false, ignored: true, status: pi.status };
-
+  if (pi.status !== 'pending') {
+    const seen = await one(db, 'SELECT id FROM payment_transactions WHERE intent_id=? AND provider_event_id=?', pi.id,ev.event_id);
+    return {duplicate:Boolean(seen), ignored:!seen, status:pi.status};
+  }
   const now = nowIso();
+  const effects: Stmt[] = [
+    db.prepare("INSERT INTO payment_transactions (id,intent_id,provider_event_id,kind,status,amount_cents,raw) VALUES (?,?,?,'charge',?,?,?)")
+      .bind(uuid(),pi.id,ev.event_id,ev.status,ev.amount_cents,raw.slice(0,4000)),
+  ];
   if (ev.status === 'failed') {
-    await db.batch([
-      db.prepare("UPDATE payment_intents SET status = 'failed', failure_reason = ?, updated_at = ? WHERE id = ? AND status = 'pending'").bind(ev.reason ?? 'Pagamento recusado', now, pi.id),
-      ...(pi.order_id ? [db.prepare("UPDATE orders SET payment_status = 'failed', updated_at = ? WHERE id = ? AND status = 'AGUARDA_PAGAMENTO'").bind(now, pi.order_id)] : []),
-      notifyStmt(db, pi.customer_id, `payment:${pi.id}:failed`, 'pagamento', 'Pagamento não concluído', 'O pagamento falhou. Pode tentar de novo na app.', pi.order_id),
-    ]);
-    return { status: 'failed' };
-  }
-
-  const setPaid = db.prepare("UPDATE payment_intents SET status = 'succeeded', updated_at = ? WHERE id = ? AND status = 'pending'").bind(now, pi.id);
-  if (pi.order_id) {
-    const o = await one<OrderRow>(db, 'SELECT * FROM orders WHERE id = ?', pi.order_id);
-    if (o && o.status === 'AGUARDA_PAGAMENTO') {
-      await transition(db, o, 'PENDENTE_ATRIBUICAO', { id: null, role: 'system' }, { set: { payment_status: 'succeeded' }, note: "Pagamento confirmado", extra: [setPaid] });
-    } else {
-      // Pedido cancelado entretanto: o dinheiro entrou, por isso abre-se reembolso para o Admin.
-      await db.batch([
-        setPaid,
-        db.prepare("INSERT INTO refunds (id, intent_id, amount_cents, reason, requested_by) VALUES (?,?,?, 'Pagamento recebido após cancelamento', ?)").bind(uuid(), pi.id, pi.amount_cents, pi.customer_id),
-      ]);
-    }
+    if (pi.order_id) effects.push(db.prepare("UPDATE orders SET payment_status='failed', updated_at=? WHERE id=? AND status='AGUARDA_PAGAMENTO'").bind(now,pi.order_id));
+    effects.push(notifyStmt(db,pi.customer_id,`payment:${pi.id}:failed`,'pagamento','Pagamento não concluído','Pode tentar de novo na app.',pi.order_id));
+  } else if (pi.order_id) {
+    const eventId = uuid();
+    effects.push(
+      db.prepare(`WITH moved AS (
+        UPDATE orders SET status='PENDENTE_ATRIBUICAO', payment_status='succeeded', updated_at=?
+        WHERE id=? AND status='AGUARDA_PAGAMENTO' RETURNING id)
+        INSERT INTO order_events (id,order_id,from_status,to_status,actor_role,note)
+        SELECT ?, id,'AGUARDA_PAGAMENTO','PENDENTE_ATRIBUICAO','system','Pagamento confirmado' FROM moved`).bind(now,pi.order_id,eventId),
+      db.prepare(`INSERT INTO notifications (id,user_id,event_id,category,title,body,order_id)
+        SELECT ?,?,?, 'encomenda','Pagamento confirmado','A procurar um estafeta.',order_id FROM order_events WHERE id=?`)
+        .bind(uuid(),pi.customer_id,`payment:${pi.id}:paid`,eventId),
+      db.prepare(`INSERT INTO refunds (id,intent_id,amount_cents,reason,requested_by)
+        SELECT ?,?,?,'Pagamento recebido após encerramento do pedido',? WHERE NOT EXISTS(SELECT 1 FROM order_events WHERE id=?)`)
+        .bind(uuid(),pi.id,pi.amount_cents,pi.customer_id,eventId));
   } else if (pi.subscription_id) {
-    const s = await one<{ id: string; plan_snapshot: string; status: string }>(db, 'SELECT * FROM subscriptions WHERE id = ?', pi.subscription_id);
-    const plan = parseJson<{ period_days: number; deliveries_included: number; name: string }>(s?.plan_snapshot, { period_days: 30, deliveries_included: 0, name: '' });
-    const end = new Date(Date.now() + plan.period_days * 86_400_000).toISOString();
-    await db.batch([
-      setPaid,
-      // Plano novo substitui o anterior (ex.: plano sem encomendas disponíveis).
-      db.prepare("UPDATE subscriptions SET status = 'expired' WHERE customer_id = ? AND status = 'active' AND id <> ?").bind(pi.customer_id, pi.subscription_id),
-      db.prepare("UPDATE subscriptions SET status = 'active', current_period_start = ?, current_period_end = ? WHERE id = ? AND status = 'pending_payment'").bind(now, end, pi.subscription_id),
-      db.prepare('INSERT INTO subscription_entitlements (id, subscription_id, period_start, period_end, deliveries_total) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING').bind(uuid(), pi.subscription_id, now, end, plan.deliveries_included),
-      db.prepare("INSERT INTO invoices (id, customer_id, subscription_id, amount_cents, status) VALUES (?,?,?,?, 'paid')").bind(uuid(), pi.customer_id, pi.subscription_id, pi.amount_cents),
-      notifyStmt(db, pi.customer_id, `sub:${pi.subscription_id}:active`, 'subscricao', 'Subscrição activa', `O plano ${plan.name} está activo.`),
-    ]);
+    const sub = await one<{plan_snapshot:string}>(db,'SELECT plan_snapshot FROM subscriptions WHERE id=?',pi.subscription_id);
+    const plan = parseJson<{period_days:number; deliveries_included:number; name:string}>(sub?.plan_snapshot,{period_days:30,deliveries_included:0,name:''});
+    const end = new Date(Date.now()+plan.period_days*86_400_000).toISOString();
+    const entitlement = uuid();
+    effects.push(
+      db.prepare('SELECT id FROM subscriptions WHERE id=? FOR UPDATE').bind(pi.subscription_id),
+      db.prepare(`UPDATE subscriptions SET status='expired' WHERE customer_id=? AND status='active' AND id<>?
+        AND EXISTS(SELECT 1 FROM subscriptions WHERE id=? AND status='pending_payment')`).bind(pi.customer_id,pi.subscription_id,pi.subscription_id),
+      db.prepare(`WITH activated AS (UPDATE subscriptions SET status='active',current_period_start=?,current_period_end=?
+        WHERE id=? AND status='pending_payment' RETURNING id)
+        INSERT INTO subscription_entitlements (id,subscription_id,period_start,period_end,deliveries_total)
+        SELECT ?,id,?,?,? FROM activated`).bind(now,end,pi.subscription_id,entitlement,now,end,plan.deliveries_included),
+      db.prepare(`INSERT INTO invoices (id,customer_id,subscription_id,amount_cents,status)
+        SELECT ?,?,subscription_id,?,'paid' FROM subscription_entitlements WHERE id=?`).bind(uuid(),pi.customer_id,pi.amount_cents,entitlement),
+      db.prepare(`INSERT INTO notifications (id,user_id,event_id,category,title,body)
+        SELECT ?,?,?,'subscricao','Subscrição activa',? FROM subscription_entitlements WHERE id=?`)
+        .bind(uuid(),pi.customer_id,`sub:${pi.subscription_id}:active`,`O plano ${plan.name} está activo.`,entitlement),
+      db.prepare(`INSERT INTO refunds (id,intent_id,amount_cents,reason,requested_by)
+        SELECT ?,?,?,'Pagamento recebido após encerramento da subscrição',? WHERE NOT EXISTS(SELECT 1 FROM subscription_entitlements WHERE id=?)`)
+        .bind(uuid(),pi.id,pi.amount_cents,pi.customer_id,entitlement));
   }
-  return { status: 'succeeded' };
+  const changed = await db.guarded(
+    db.prepare("UPDATE payment_intents SET status=?, failure_reason=?, updated_at=? WHERE id=? AND status='pending'")
+      .bind(ev.status,ev.status === 'failed' ? ev.reason ?? 'Pagamento recusado' : null,now,pi.id), effects);
+  if (!changed) {
+    const current = await one<{status:string}>(db,'SELECT status FROM payment_intents WHERE id=?',pi.id);
+    return {duplicate:true,status:current?.status};
+  }
+  return {status:ev.status};
 }
 
 /** Webhook do provedor. Exige assinatura HMAC no cabeçalho X-LevaGo-Signature. */
 r.post('/webhook/:provider', async (c) => {
   const provider = c.req.param('provider');
+  if (provider === 'paysuite') {
+    const raw = await c.req.text();
+    const secret = c.env.PAYSUITE_WEBHOOK_SECRET;
+    const signature = (c.req.header('X-Signature') ?? '').toLowerCase().replace(/^sha256=/,'');
+    if (!secret || !timingSafeEqual(signature, await hmacSha256(secret,raw))) throw forbidden('Assinatura inválida.');
+    const message = JSON.parse(raw);
+    if (!['payment.success','payment.failed'].includes(message?.event)) return c.json({ignored:true});
+    const data = need<{id:string; reference:string}>(message.data ?? {}, {id:v.str(1,100),reference:v.str(1,50)});
+    const verified = await verifiedEvent(c.env,data.id,data.reference);
+    return c.json(await applyPaymentEvent(c.env.DB,verified,JSON.stringify(verified)));
+  }
   if (!['sandbox', 'mpesa', 'emola'].includes(provider)) throw notFound();
   if (provider === 'sandbox' && isProd(c.env)) throw notFound();
   const raw = await c.req.text();

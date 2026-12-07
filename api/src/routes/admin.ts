@@ -44,7 +44,7 @@ r.get('/dashboard', async (c) => {
     all(db, 'SELECT status, COUNT(*) AS n FROM orders WHERE created_at BETWEEN ? AND ? GROUP BY status', ...range),
     one<{ paid: number; refunded: number }>(
       db,
-      `SELECT COALESCE(SUM(CASE WHEN status = 'succeeded' THEN amount_cents END),0) AS paid, COALESCE(SUM(CASE WHEN status = 'refunded' THEN amount_cents END),0) AS refunded
+      `SELECT COALESCE(SUM(CASE WHEN status = 'succeeded' THEN amount_cents-refunded_cents END),0) AS paid, COALESCE(SUM(refunded_cents),0) AS refunded
          FROM payment_intents WHERE created_at BETWEEN ? AND ?`,
       ...range,
     ),
@@ -384,7 +384,7 @@ r.post('/orders/:id/status', async (c) => {
   if (b.to === 'CANCELADO') {
     set.cancel_reason = b.reason;
     if (o.payment_status === 'succeeded') {
-      extra.push(c.env.DB.prepare("INSERT INTO refunds (id, intent_id, amount_cents, reason, requested_by) SELECT ?, id, amount_cents, ?, ? FROM payment_intents WHERE order_id = ? AND status = 'succeeded' LIMIT 1").bind(uuid(), `Cancelamento pelo Admin: ${b.reason}`, u.id, o.id));
+      extra.push(c.env.DB.prepare("INSERT INTO refunds (id, intent_id, amount_cents, reason, requested_by) SELECT ?, id, amount_cents - refund_reserved_cents, ?, ? FROM payment_intents WHERE order_id = ? AND status = 'succeeded' AND amount_cents > refund_reserved_cents LIMIT 1").bind(uuid(), `Cancelamento pelo Admin: ${b.reason}`, u.id, o.id));
     }
     extra.push(
       c.env.DB.prepare('UPDATE subscription_entitlements SET deliveries_used = deliveries_used - 1 WHERE id = (SELECT entitlement_id FROM entitlement_usages WHERE order_id = ?) AND deliveries_used > 0').bind(o.id),
@@ -416,7 +416,7 @@ r.post('/payments/:id/manual-review', async (c) => {
     c.env.DB, 'SELECT id, provider, status, amount_cents, manual_txn_ref FROM payment_intents WHERE id = ?', c.req.param('id'),
   );
   if (!pi) throw notFound();
-  if (pi.provider === 'sandbox') throw bad('metodo', 'Este pagamento não é manual.');
+  if (!['mpesa','emola'].includes(pi.provider)) throw bad('metodo', 'Este pagamento não é manual.');
   if (pi.status !== 'pending') throw conflict('ja_revisto', 'Este pagamento já foi analisado.');
   if (b.decision === 'confirmar' && !pi.manual_txn_ref) throw bad('sem_codigo', 'O cliente ainda não indicou o código da transacção.');
   const now = nowIso();
@@ -525,7 +525,7 @@ r.get('/payments', async (c) => {
     `SELECT r.*, rq.name AS requested_by_name, ap.name AS approved_by_name, p.provider FROM refunds r JOIN users rq ON rq.id = r.requested_by
        LEFT JOIN users ap ON ap.id = r.approved_by JOIN payment_intents p ON p.id = r.intent_id ORDER BY r.created_at DESC LIMIT 100`,
   );
-  const totals = await one(c.env.DB, "SELECT COALESCE(SUM(CASE WHEN status='succeeded' THEN amount_cents END),0) AS succeeded, COALESCE(SUM(CASE WHEN status='pending' THEN amount_cents END),0) AS pending, COALESCE(SUM(CASE WHEN status='refunded' THEN amount_cents END),0) AS refunded FROM payment_intents");
+  const totals = await one(c.env.DB, "SELECT COALESCE(SUM(CASE WHEN status='succeeded' THEN amount_cents-refunded_cents END),0) AS succeeded, COALESCE(SUM(CASE WHEN status='pending' THEN amount_cents END),0) AS pending, COALESCE(SUM(refunded_cents),0) AS refunded FROM payment_intents");
   return c.json({ intents, refunds, totals });
 });
 
@@ -560,21 +560,33 @@ r.post('/refunds/:id/decide', async (c) => {
   if (rf.status !== 'requested') throw conflict('ja_decidido', 'Este reembolso já foi decidido.');
   if (rf.requested_by === u.id) throw forbidden('Quem pediu o reembolso não o pode aprovar. Peça a outro administrador.');
   const pi = await one<{ amount_cents: number; customer_id: string; order_id: string | null; provider: string }>(c.env.DB, 'SELECT * FROM payment_intents WHERE id = ?', rf.intent_id);
-  const stmts = [
-    c.env.DB.prepare('UPDATE refunds SET status = ?, approved_by = ? WHERE id = ? AND status = ?').bind(b.decision === 'approved' ? 'done' : 'rejected', u.id, rf.id, 'requested'),
-    auditStmt(c.env.DB, who(u), `refund.${b.decision}`, 'refund', rf.id, b.reason),
-  ];
-  if (b.decision === 'approved' && pi) {
-    // Com provedores reais, o estorno é pedido ao provedor aqui (pendência 14.3). Em sandbox regista-se directamente.
-    stmts.push(c.env.DB.prepare("INSERT INTO payment_transactions (id, intent_id, provider_event_id, kind, status, amount_cents) VALUES (?,?,?, 'refund', 'succeeded', ?)").bind(uuid(), rf.intent_id, `refund-${rf.id}`, rf.amount_cents));
-    if (rf.amount_cents >= pi.amount_cents) {
-      stmts.push(c.env.DB.prepare("UPDATE payment_intents SET status = 'refunded', updated_at = ? WHERE id = ?").bind(nowIso(), rf.intent_id));
-      if (pi.order_id) stmts.push(c.env.DB.prepare("UPDATE orders SET payment_status = 'refunded', updated_at = ? WHERE id = ?").bind(nowIso(), pi.order_id));
-    }
-    stmts.push(notifyStmt(c.env.DB, pi.customer_id, `refund:${rf.id}`, 'pagamento', 'Reembolso aprovado', `Reembolso de ${(rf.amount_cents / 100).toFixed(2)} MT aprovado.`, pi.order_id));
-  }
-  await c.env.DB.batch(stmts);
+  if (!pi) throw notFound();
+  const done = b.decision === 'approved' && pi.provider === 'sandbox';
+  const next = done ? 'done' : b.decision;
+  const changed = await c.env.DB.guarded(
+    c.env.DB.prepare("UPDATE refunds SET status=?, approved_by=? WHERE id=? AND status='requested'").bind(next, u.id, rf.id),
+    [auditStmt(c.env.DB, who(u), `refund.${b.decision}`, 'refund', rf.id, b.reason),
+     ...(done ? [c.env.DB.prepare("INSERT INTO payment_transactions (id,intent_id,provider_event_id,kind,status,amount_cents) VALUES (?,?,?,'refund','succeeded',?)")
+       .bind(uuid(), rf.intent_id, `refund-${rf.id}`, rf.amount_cents)] : [])]);
+  if (!changed) throw conflict('ja_decidido', 'Este reembolso já foi decidido.');
   return c.json({ ok: true });
+});
+
+r.post('/refunds/:id/settle', async (c) => {
+  const u = admin(c);
+  const b = need<{ reference: string; reason: string }>(await c.req.json(), {reference: v.str(4,100), ...reasonRule});
+  const rf = await one<{ id: string; intent_id: string; amount_cents: number; customer_id: string; order_id: string | null }>(
+    c.env.DB, 'SELECT r.*, p.customer_id, p.order_id FROM refunds r JOIN payment_intents p ON p.id=r.intent_id WHERE r.id=?', c.req.param('id'));
+  if (!rf) throw notFound();
+  const changed = await c.env.DB.guarded(
+    c.env.DB.prepare("UPDATE refunds SET status='done', transfer_reference=? WHERE id=? AND status='approved'").bind(b.reference.trim(), rf.id),
+    [c.env.DB.prepare("INSERT INTO payment_transactions (id,intent_id,provider_event_id,kind,status,amount_cents) VALUES (?,?,?,'refund','succeeded',?)")
+       .bind(uuid(), rf.intent_id, `refund-${rf.id}`, rf.amount_cents),
+     auditStmt(c.env.DB, who(u), 'refund.settle', 'refund', rf.id, b.reason),
+     notifyStmt(c.env.DB, rf.customer_id, `refund:${rf.id}:done`, 'pagamento', 'Reembolso concluído',
+       `Devolução de ${(rf.amount_cents / 100).toFixed(2)} MT. Referência: ${b.reference.trim()}.`, rf.order_id)]);
+  if (!changed) throw conflict('estado_invalido', 'Só pode registar a transferência de um reembolso aprovado.');
+  return c.json({ok:true});
 });
 
 // ------------------------------------------------------------------ 08 Tarifas
@@ -709,7 +721,9 @@ r.post('/zones/test-route', async (c) => {
   const zones = (await all<{ name: string; kind: string; polygon: string }>(c.env.DB, 'SELECT name, kind, polygon FROM service_zones WHERE active = 1')).map((z) => ({ ...z, polygon: parseJson<LonLat[]>(z.polygon, []) }));
   const inZones = (p: { lat: number; lon: number }) => zones.filter((z) => pointInPolygon(p.lat, p.lon, z.polygon)).map((z) => `${z.name} (${z.kind === 'coverage' ? 'cobertura' : 'restrita'})`);
   const route = await roadRoute(c.env, b.from, b.to);
-  return c.json({ route, within_limit: !checkRoadDistance(route.distance_m), message: checkRoadDistance(route.distance_m), from_zones: inZones(b.from), to_zones: inZones(b.to) });
+  const limits = await getSetting(c.env.DB, 'limits', { max_road_distance_m: 25000 });
+  const message = checkRoadDistance(route.distance_m, limits.max_road_distance_m);
+  return c.json({ route, max_road_distance_m: limits.max_road_distance_m, within_limit: !message, message, from_zones: inZones(b.from), to_zones: inZones(b.to) });
 });
 
 // ------------------------------------------------------------------ 10 Reclamações e suporte
@@ -784,8 +798,8 @@ r.get('/reports/:kind', async (c) => {
       FROM orders WHERE created_at BETWEEN ? AND ? GROUP BY dia, modalidade ORDER BY dia`, from, to);
   } else if (kind === 'financeiro') {
     rows = await all(c.env.DB, `SELECT to_char(created_at::timestamptz AT TIME ZONE 'Africa/Maputo', 'YYYY-MM-DD') AS dia, provider AS metodo,
-        SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END) AS pagos, ROUND(SUM(CASE WHEN status='succeeded' THEN amount_cents ELSE 0 END)/100.0,2) AS valor_pago_mt,
-        SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS falhados, ROUND(SUM(CASE WHEN status='refunded' THEN amount_cents ELSE 0 END)/100.0,2) AS reembolsado_mt
+        SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END) AS pagos, ROUND(SUM(CASE WHEN status='succeeded' THEN amount_cents-refunded_cents ELSE 0 END)/100.0,2) AS valor_pago_mt,
+        SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS falhados, ROUND(SUM(refunded_cents)/100.0,2) AS reembolsado_mt
       FROM payment_intents WHERE created_at BETWEEN ? AND ? GROUP BY dia, metodo ORDER BY dia`, from, to);
   } else if (kind === 'subscricoes') {
     rows = await all(c.env.DB, `SELECT (s.plan_snapshot::jsonb ->> 'name') AS plano, s.status AS estado, COUNT(*) AS subscricoes,
@@ -825,7 +839,7 @@ r.put('/settings/:key', async (c) => {
   if (key === 'limits') {
     const l = b.value as { max_weight_kg?: number; max_road_distance_m?: number };
     // Peso aprovado: 15 kg no máximo. A distância segue a cobertura de Quelimane (teto técnico de 60 km).
-    if ((l.max_weight_kg ?? 15) > 15 || (l.max_road_distance_m ?? 60000) > 60000) throw bad('limites', 'O peso máximo é 15 kg e a distância máxima é 60 km por estrada.');
+    if (!(Number(l.max_weight_kg) > 0 && Number(l.max_weight_kg) <= 15 && Number.isInteger(l.max_road_distance_m) && Number(l.max_road_distance_m) > 0 && Number(l.max_road_distance_m) <= 25000)) throw bad('limites', 'O peso máximo é 15 kg e a distância máxima é 25 km por estrada.');
   }
   if (['payments', 'limits'].includes(key) && !u.roles.includes('super_admin')) throw forbidden('Só o super-administrador altera pagamentos e limites.');
   const before = await one<{ value: string }>(c.env.DB, 'SELECT value FROM system_settings WHERE key = ?', key);

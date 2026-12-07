@@ -6,11 +6,12 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { unlinkSync, writeFileSync } from 'node:fs';
+import { testarPaySuite } from './paysuite-flow.mjs';
 import { testarFuncoes } from './funcoes.mjs';
 import { SCREEN_ORIGIN, testarEcras } from './ecras.mjs';
 import { startNeonShim } from './neon-http-shim.mjs';
 
-const PORT = 8799;
+const PORT = Number(process.env.E2E_PORT ?? 8799);
 const BASE = `http://127.0.0.1:${PORT}/v1`;
 const ADMIN_URL = process.env.TEST_DATABASE_URL ?? 'postgres://postgres@localhost:5432/postgres';
 const DB_NAME = `levago_e2e_${randomBytes(4).toString('hex')}`;
@@ -36,7 +37,7 @@ async function api(method, path, { token, body, idem, form } = {}) {
 }
 
 async function register(name, phone, app = 'cliente') {
-  const s = await api('POST', '/auth/register/start', { body: { name, phone, email: `u${phone}@teste.levago.mz`, password: 'segredo123', consent_terms: true, consent_privacy: true, app } });
+  const s = await api('POST', '/auth/register/start', { body: { name, phone, email: `u${phone}@teste.levago.mz`, password: 'segredo123', legal_version: '2026-12-07', consent_terms: true, consent_privacy: true, app } });
   if (s.status !== 200) throw new Error(`register/start ${s.status} ${JSON.stringify(s.data)}`);
   const v = await api('POST', '/auth/register/verify', { body: { verification_id: s.data.verification_id, code: s.data.dev_code } });
   if (v.status !== 201) throw new Error(`register/verify ${v.status} ${JSON.stringify(v.data)}`);
@@ -76,7 +77,8 @@ async function main() {
     : spawn('npx', ['tsx', 'scripts/dev.ts'], {
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
-        env: { ...process.env, ...vars, PORT: String(PORT) },
+        env: { ...process.env, ...vars, PORT: String(PORT), PAYSUITE_API_TOKEN: 'token-de-teste',
+          PAYSUITE_WEBHOOK_SECRET: 'assinatura-de-teste', NODE_OPTIONS: '--import=./test/paysuite-provider.mjs' },
       });
   process.on('exit', () => { if (workers) try { unlinkSync(envFile); } catch {} });
   let log = '';
@@ -101,7 +103,7 @@ async function main() {
     const cli = await register('Carla Cliente', '842000001');
     ok((await api('POST', '/auth/login', { body: { phone: '842000001', password: 'segredo123', app: 'admin' } })).status === 403, 'cliente não entra no painel admin');
     ok((await api('GET', '/admin/orders', { token: cli.token })).status === 403, 'cliente não acede a rotas admin');
-    const dup = await api('POST', '/auth/register/start', { body: { name: 'Xavier', phone: '842000001', email: 'xavier@teste.levago.mz', password: 'segredo123', consent_terms: true, consent_privacy: true, app: 'cliente' } });
+    const dup = await api('POST', '/auth/register/start', { body: { name: 'Xavier', phone: '842000001', email: 'xavier@teste.levago.mz', password: 'segredo123', legal_version: '2026-12-07', consent_terms: true, consent_privacy: true, app: 'cliente' } });
     ok(dup.status === 200 && !dup.data.dev_code, 'registo duplicado não revela a conta nem envia código');
 
     // Horário 24h para o teste não depender da hora a que corre.
@@ -368,6 +370,7 @@ async function main() {
 
     console.log('Testes por função e por ecrã');
     const ids = await testarFuncoes({ api, ok, register, login, photo, adminSql, dbUrl, adminToken, admin2Token, cli, winner, orderId, orderBody, pc, BASE });
+    if (!workers) await testarPaySuite({ok,api,BASE,register,adminToken,admin2Token,orderBody,A,B});
     if (process.env.E2E_SCREENS !== '0') {
       console.log('Testes de ecrã (browser)');
       await testarEcras({ ok, api, apiOrigin: `http://127.0.0.1:${PORT}`, cli, winner, adminToken, orderId, ...ids });

@@ -6,7 +6,8 @@ export interface PublicConfig {
   hours: { weekday: number; opens_at: string; closes_at: string }[];
   open_now: boolean;
   zones: { id: string; name: string; kind: 'coverage' | 'restricted'; polygon: [number, number][]; city: string }[];
-  payment_methods: { mpesa: boolean; emola: boolean; sandbox: boolean; na_entrega: boolean };
+  registration_sms_available?: boolean;
+  payment_methods: { paysuite: boolean; mpesa: boolean; emola: boolean; sandbox: boolean; na_entrega: boolean };
   pricing_published: boolean;
   limits?: { max_weight_kg: number; max_road_distance_m: number };
   company?: { name?: string; support_phone?: string; support_email?: string };

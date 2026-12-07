@@ -61,7 +61,7 @@ export const CATEGORIES: Record<string, string> = {
 };
 
 export const SERVICE: Record<string, string> = { normal: 'Normal', expressa: 'Expressa' };
-export const PAY_METHOD: Record<string, string> = { mpesa: 'M-Pesa', emola: 'e-Mola', na_entrega: 'Na entrega', sandbox: 'Teste (simulado)', subscricao: 'Subscrição' };
+export const PAY_METHOD: Record<string, string> = { paysuite: 'PaySuite', mpesa: 'M-Pesa', emola: 'e-Mola', na_entrega: 'Na entrega', sandbox: 'Teste (simulado)', subscricao: 'Subscrição' };
 
 /** Rótulos em português para estados internos (candidaturas, planos, tarifas, documentos, perfis). */
 const LABELS: Record<string, string> = {

@@ -27,8 +27,9 @@ type Step = 'estabelecimento' | 'locais' | 'detalhes' | 'tipo' | 'confirmar';
 const STEPS_ENVIO: [Step, string][] = [['locais', 'Locais'], ['detalhes', 'Encomenda'], ['tipo', 'Serviço'], ['confirmar', 'Pagamento']];
 const STEPS_RECOLHA: [Step, string][] = [['estabelecimento', 'Onde'], ['locais', 'Locais'], ['detalhes', 'Entrega'], ['tipo', 'Serviço'], ['confirmar', 'Pagamento']];
 const WEIGHTS: [string, string][] = [['1', '≤ 1 kg'], ['5', '≤ 5 kg'], ['10', '≤ 10 kg']];
-const PAY_LABEL: Record<string, string> = { mpesa: 'M-Pesa', emola: 'e-Mola', na_entrega: 'Pagar na entrega (dinheiro)', sandbox: 'Pagamento de teste (simulado)' };
+const PAY_LABEL: Record<string, string> = { paysuite: 'PaySuite', mpesa: 'M-Pesa', emola: 'e-Mola', na_entrega: 'Pagar na entrega (dinheiro)', sandbox: 'Pagamento de teste (simulado)' };
 const PAY_HINT: Record<string, string> = {
+  paysuite: 'Escolhe a carteira no checkout da PaySuite.',
   mpesa: 'Transfere para o número M-Pesa da LevaGo e indicas o código do SMS.',
   emola: 'Transfere para o número e-Mola da LevaGo e indicas o código do SMS.',
   na_entrega: 'Pagas ao estafeta no momento da entrega.',
@@ -188,6 +189,7 @@ export function NewOrder() {
 
   const methods = cfg
     ? ([
+        ['paysuite', 'PaySuite', cfg.payment_methods.paysuite],
         ['mpesa', 'M-Pesa', cfg.payment_methods.mpesa],
         ['emola', 'e-Mola', cfg.payment_methods.emola],
         ['na_entrega', 'Pagar na entrega', cfg.payment_methods.na_entrega],
@@ -195,14 +197,15 @@ export function NewOrder() {
       ] as const)
     : [];
 
+  const stepIndex = STEPS.findIndex((s) => s[0] === step);
   const phoneOk = isMzPhone(d.recipient_phone);
   const detailsOk = d.declaration && weight > 0 && weight <= maxKg && d.description.trim().length >= 3 && d.recipient_name.trim().length >= 2 && phoneOk;
 
   return (
-    <Page title={recolha ? 'Pedir recolha' : 'Nova encomenda'} back="/cliente" className="page-cx">
+    <Page title={recolha ? 'Pedir recolha' : 'Nova encomenda'} back="/cliente" onBack={stepIndex > 0 ? () => setStep(STEPS[stepIndex - 1][0]) : undefined} className="page-cx">
       <ol className="cx-steps">
         {STEPS.map(([k, l], i) => (
-          <li key={k} className={k === step ? 'current' : STEPS.findIndex((s) => s[0] === step) > i ? 'done' : ''}>
+          <li key={k} className={k === step ? 'current' : stepIndex > i ? 'done' : ''}>
             <span className="cx-step-n">{i + 1}</span>
             <span className="cx-step-l">{l}</span>
           </li>
@@ -335,14 +338,9 @@ export function NewOrder() {
           <label className="radio">
             <input type="checkbox" checked={d.declaration} onChange={(e) => setD({ ...d, declaration: e.target.checked })} /> Declaro que o conteúdo é permitido e vai bem embalado (sem dinheiro, armas, drogas, animais ou produtos perigosos).
           </label>
-          <div className="row-between">
-            <Button kind="ghost" onClick={() => setStep('locais')}>
-              Voltar
-            </Button>
-            <button type="button" className="cx-continue cx-continue-inline" disabled={!detailsOk} onClick={() => setStep('tipo')}>
-              Continuar
-            </button>
-          </div>
+          <button type="button" className="cx-continue cx-continue-block" disabled={!detailsOk} onClick={() => setStep('tipo')}>
+            Continuar
+          </button>
         </div>
       )}
 

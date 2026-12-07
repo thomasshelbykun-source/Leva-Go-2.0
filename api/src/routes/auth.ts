@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { sendEmailCode } from '../lib/adapters.js';
+import { sendEmailCode, sendOtp } from '../lib/adapters.js';
 import { addMinutes, ApiError, bad, conflict, need, normalizePhone, nowIso, one, parseJson, run, uuid, v, type AppName, type Env, type Role, type Vars } from '../lib/core.js';
 import { hashPassword, needsRehash, passwordProblem, randomDigits, sha256, verifyPassword } from '../lib/crypto.js';
 import { auditStmt, createSession, rateLimit, requireRole } from '../lib/services.js';
@@ -12,13 +12,10 @@ const APP_ROLES: Record<AppName, Role[]> = {
   admin: ['admin', 'super_admin'],
 };
 
-/**
- * Passo 1 do registo. O email é opcional (em Moçambique pouca gente o usa):
- * - com email: guarda os dados pendentes e envia o código para o email (passo 2 em /register/verify);
- * - sem email: cria a conta logo e devolve a sessão (não há SMS para confirmar o número).
- */
+const legalVersion = '2026-12-07';
+
 auth.post('/register/start', async (c) => {
-  const body = need<{ name: string; phone: string; email?: string; password: string; consent_terms: boolean; consent_privacy: boolean; app: AppName }>(await c.req.json(), {
+  const body = need<{ name: string; phone: string; email?: string; password: string; consent_terms: boolean; consent_privacy: boolean; legal_version: string; app: AppName }>(await c.req.json(), {
     name: v.str(2, 80),
     phone: v.phone(),
     email: (x) =>
@@ -28,33 +25,21 @@ auth.post('/register/start', async (c) => {
     password: passwordProblem,
     consent_terms: (x) => (x === true ? null : 'É preciso aceitar os termos.'),
     consent_privacy: (x) => (x === true ? null : 'É preciso aceitar a política de privacidade.'),
+    legal_version: (x) => x === legalVersion ? null : 'Actualiza a aplicação e consulta os documentos em vigor.',
     app: v.oneOf('cliente', 'estafeta'),
   });
   const phone = normalizePhone(body.phone)!;
   const email = (body.email ?? '').trim().toLowerCase();
-  if (!email) {
-    await rateLimit(c.env.DB, `reg-ip:${c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? c.req.header('cf-connecting-ip') ?? 'local'}`, 10, 60);
-    if (await one(c.env.DB, 'SELECT 1 FROM users WHERE phone = ?', phone)) {
-      throw conflict('telefone_em_uso', 'Este número já tem conta. Inicie sessão ou recupere a palavra-passe.');
-    }
-    const userId = uuid();
-    const now = nowIso();
-    await c.env.DB.batch([
-      c.env.DB.prepare('INSERT INTO users (id, phone, name, email, password_hash, phone_verified_at, consent_terms_at, consent_privacy_at) VALUES (?,?,?,?,?,?,?,?)').bind(
-        userId, phone, body.name, null, await hashPassword(body.password), null, now, now,
-      ),
-      c.env.DB.prepare("INSERT INTO user_roles (user_id, role) VALUES (?, 'customer')").bind(userId),
-    ]);
-    const session = await createSession(c.env.DB, userId, body.app);
-    return c.json({ ...session, user: { id: userId, name: body.name, phone, roles: ['customer'] } }, 201);
+  if (!email && c.env.ENVIRONMENT === 'production' && !(c.env.SMS_PROVIDER_URL && c.env.SMS_PROVIDER_KEY)) {
+    throw bad('email_necessario', 'Indica um e-mail para confirmar e recuperar a conta enquanto o SMS está indisponível.');
   }
   await rateLimit(c.env.DB, `otp:${phone}`, 5, 60);
-  await rateLimit(c.env.DB, `otp-mail:${email}`, 5, 60);
+  if (email) await rateLimit(c.env.DB, `otp-mail:${email}`, 5, 60);
   await rateLimit(c.env.DB, `otp-ip:${c.req.header('cf-connecting-ip') ?? 'local'}`, 20, 60);
 
   const code = randomDigits(6);
   const id = uuid();
-  const payload = { name: body.name, email, password_hash: await hashPassword(body.password), app: body.app };
+  const payload = { name: body.name, email: email || null, legal_version: legalVersion, password_hash: await hashPassword(body.password), app: body.app };
   await run(
     c.env.DB,
     "INSERT INTO phone_verifications (id, phone, purpose, code_hash, expires_at, payload) VALUES (?,?, 'register', ?, ?, ?)",
@@ -66,8 +51,8 @@ auth.post('/register/start', async (c) => {
   );
   // A resposta é igual exista ou não a conta, para não revelar números registados.
   const existing = await one(c.env.DB, 'SELECT 1 FROM users WHERE phone = ? OR lower(email) = ?', phone, email);
-  const sent = existing ? { delivered: false } : await sendEmailCode(c.env, email, code, 'register');
-  return c.json({ verification_id: id, expires_in_s: 600, channel: 'email', ...(sent.devCode ? { dev_code: sent.devCode } : {}) });
+  const sent = existing ? { delivered: false } : email ? await sendEmailCode(c.env, email, code, 'register') : await sendOtp(c.env,phone,code);
+  return c.json({ verification_id: id, expires_in_s: 600, channel: email ? 'email' : 'sms', ...(sent.devCode ? { dev_code: sent.devCode } : {}) });
 });
 
 /** Passo 2: confirma o código e cria a conta. */
@@ -86,13 +71,14 @@ auth.post('/register/verify', async (c) => {
   }
   const pe = parseJson<{ email: string | null }>(ver.payload, { email: null });
   if (await one(c.env.DB, 'SELECT 1 FROM users WHERE phone = ? OR lower(email) = ?', ver.phone, pe.email ?? '')) throw conflict('telefone_em_uso', 'Não foi possível criar a conta com este número. Inicie sessão ou recupere a palavra-passe.');
-  const p = parseJson<{ name: string; email: string | null; password_hash: string; app: AppName }>(ver.payload, null as never);
+  const p = parseJson<{ name: string; email: string | null; legal_version?: string; password_hash: string; app: AppName }>(ver.payload, null as never);
+  if (p.legal_version !== legalVersion) throw bad('consentimento', 'Volta ao registo e aceita a versão actual dos documentos.');
   const userId = uuid();
   const now = nowIso();
   const stmts = [
     c.env.DB.prepare('UPDATE phone_verifications SET used_at = ? WHERE id = ?').bind(now, ver.id),
-    c.env.DB.prepare('INSERT INTO users (id, phone, name, email, password_hash, phone_verified_at, consent_terms_at, consent_privacy_at) VALUES (?,?,?,?,?,?,?,?)').bind(
-      userId, ver.phone, p.name, p.email, p.password_hash, now, now, now,
+    c.env.DB.prepare('INSERT INTO users (id, phone, name, email, password_hash, phone_verified_at, consent_terms_at, consent_privacy_at, consent_terms_version, consent_privacy_version) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(
+      userId, ver.phone, p.name, p.email, p.password_hash, p.email ? null : now, now, now, legalVersion, legalVersion,
     ),
     c.env.DB.prepare("INSERT INTO user_roles (user_id, role) VALUES (?, 'customer')").bind(userId),
   ];
@@ -169,11 +155,11 @@ auth.post('/reset/start', async (c) => {
   const code = randomDigits(6);
   const user = await one<{ email: string | null }>(c.env.DB, "SELECT email FROM users WHERE phone = ? AND status <> 'deleted'", phone);
   let devCode: string | undefined;
-  if (user?.email) {
+  if (user) {
     await run(c.env.DB, "INSERT INTO phone_verifications (id, phone, purpose, code_hash, expires_at) VALUES (?,?,'reset',?,?)", id, phone, await sha256(`${id}:${code}`), addMinutes(new Date(), 10).toISOString());
-    devCode = (await sendEmailCode(c.env, user.email, code, 'reset')).devCode;
+    devCode = (user.email ? await sendEmailCode(c.env, user.email, code, 'reset') : await sendOtp(c.env, phone, code)).devCode;
   }
-  return c.json({ verification_id: id, message: 'Se o número tiver conta com email, enviámos um código para esse email.', ...(devCode ? { dev_code: devCode } : {}) });
+  return c.json({ verification_id: id, message: 'Se o número estiver registado, consulta o e-mail associado ou o SMS para esse número.', ...(devCode ? { dev_code: devCode } : {}) });
 });
 
 auth.post('/reset/finish', async (c) => {
