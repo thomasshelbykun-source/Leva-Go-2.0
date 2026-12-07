@@ -172,6 +172,9 @@ r.post('/quotes', async (c) => {
   // salvo se o cliente tiver um crédito expresso disponível.
   const sub = await activeSubscription(c.env.DB, u.id);
   const covered = !!sub && sub.remaining > 0 && sub.service_types.includes(b.service_type) && b.weight_kg <= sub.max_weight_kg;
+  if (!covered && c.env.ENVIRONMENT === 'production' && pv.id === 'pricing-test-1') {
+    throw new ApiError(503, 'sem_tarifa', 'As entregas fora do pacote aguardam a publicação da tarifa comercial.');
+  }
   let creditAvailable = false;
   if (covered) {
     breakdown.subscription_discount_cents = breakdown.total_cents;

@@ -44,7 +44,7 @@ Cada execução do workflow "Cloudflare" gera 2 pacotes. Abra a execução em Gi
 
 Para gerar os pacotes sem publicar: Run workflow, desmarque "Publicar já", e carregue em Run.
 
-Atenção: o site precisa de saber o endereço da API. Se a publicação automática estiver desligada, crie a variável `LEVAGO_API_URL` em GitHub > Settings > Secrets and variables > Actions > Variables (por exemplo `https://levago-api.SEU-NOME.workers.dev`, sem `/` no fim).
+O pacote `levago-site` inclui a interface, a API compilada em `_worker.js` e o mapa de rotas. Os pedidos a `/v1` usam o próprio domínio. No projecto Pages, configure a compatibilidade `nodejs_compat` e os secrets `DATABASE_URL`, `PAYSUITE_API_TOKEN` e `PAYSUITE_WEBHOOK_SECRET`. Para aplicar as alterações ao esquema antes de publicar, execute `npm run db:migrate -w api` com a ligação à base da LevaGo. A publicação automática já inclui esta etapa.
 
 ### Subir o site
 

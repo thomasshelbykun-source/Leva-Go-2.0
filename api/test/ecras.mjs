@@ -66,8 +66,16 @@ export async function testarEcras(ctx) {
       ok(page.url().endsWith('/cliente/boas-vindas'), 'abrir o site sem sessão vai para a página inicial');
       const body = await page.locator('body').innerText();
       ok(body.includes('Criar conta') && body.includes('Entrar'), 'página inicial mostra Criar conta e Entrar');
-      const dl = await page.getByRole('link', { name: 'Baixar a app Android' }).getAttribute('href');
-      ok(dl === 'https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/download/apk-latest/LevaGo.apk', 'página inicial tem o link para baixar o APK');
+      const download = page.getByRole('link', { name: 'Baixar a app Android' });
+      ok(await download.count() === 0, 'Sem APK de distribuição verificado o site não oferece o APK de depuração');
+      await page.route('**/v1/config', async route => {
+        const response = await route.fetch();
+        const config = await response.json();
+        await route.fulfill({response, json:{...config, app:{...config.app, android_release_build:42}}});
+      });
+      await page.reload({waitUntil:'networkidle'});
+      const dl = await download.getAttribute('href');
+      ok(dl === 'https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/download/apk-42/LevaGo-2.0.42.apk', 'O botão aponta ao APK verificado pelo número da versão');
       await page.getByRole('link', {name:'Criar conta'}).first().click();
       const nameField = page.locator('input[autocomplete="name"]');
       await nameField.fill('Teste Formulário');

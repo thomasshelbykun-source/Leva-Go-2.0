@@ -101,7 +101,7 @@ jobs:
         if: inputs.validar_apenas != true
         run: |
           curl --fail --silent --show-error --retry 3 https://levago.pages.dev/v1/config |
-            jq -e '.environment == "production" and .api_revision >= 6 and .payment_methods.paysuite == true and .limits.max_road_distance_m == 25000'
+            jq -e '.environment == "production" and .api_revision >= 6 and .payment_methods.paysuite == true and .pricing_published == true and .limits.max_road_distance_m == 25000'
       - name: Publicar na página de versões
         if: inputs.validar_apenas != true
         uses: softprops/action-gh-release@v2
@@ -128,3 +128,18 @@ jobs:
             Última versão do APK da LevaGo (2.0.${{ github.run_number }}).
             O site levago.pages.dev aponta para este ficheiro em «Baixar a app Android».
           files: mobile/build/latest/LevaGo.apk
+
+      - name: Mostrar o APK verificado no site
+        if: inputs.validar_apenas != true
+        env:
+          PGDATABASE: ${{ secrets.DATABASE_URL }}
+        run: |
+          test -n "$PGDATABASE"
+          psql -X --set ON_ERROR_STOP=1 --set build="$GITHUB_RUN_NUMBER" <<'SQL'
+          INSERT INTO system_settings (key,value)
+          VALUES ('app', jsonb_build_object('android_release_build', :'build'::integer)::text)
+          ON CONFLICT (key) DO UPDATE SET
+            value=(system_settings.value::jsonb || excluded.value::jsonb)::text,
+            version=system_settings.version+1, updated_at=now_iso()
+          WHERE COALESCE((system_settings.value::jsonb->>'android_release_build')::integer,0) < :'build'::integer;
+          SQL

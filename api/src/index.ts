@@ -116,7 +116,7 @@ app.get('/v1/config', async (c) => {
   const zones = await all<{ id: string; name: string; kind: string; polygon: string; city: string }>(db, 'SELECT id, name, kind, polygon, city FROM service_zones WHERE active = 1');
   const settings = Object.fromEntries((await all<{ key: string; value: string }>(db, "SELECT key, value FROM system_settings WHERE key IN ('company','limits','service_types','app','scheduling')")).map((s) => [s.key, parseJson(s.value, {})]));
   const pay = await getSetting(db, 'payments', PAY_DEFAULTS);
-  const pricing = await one<{ version: number }>(db, "SELECT version FROM pricing_versions WHERE status = 'published' ORDER BY version DESC LIMIT 1");
+  const pricing = await one<{ id: string; version: number }>(db, "SELECT id, version FROM pricing_versions WHERE status = 'published' ORDER BY version DESC LIMIT 1");
   const now = fitsBusinessHours(new Date(), 0, hours);
   return c.json({
     ...envFlags(c.env),
@@ -133,7 +133,7 @@ app.get('/v1/config', async (c) => {
       sandbox: pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production',
       na_entrega: pay.pay_on_delivery_enabled,
     },
-    pricing_published: !!pricing,
+    pricing_published: !!pricing && (c.env.ENVIRONMENT !== 'production' || pricing.id !== 'pricing-test-1'),
   });
 });
 

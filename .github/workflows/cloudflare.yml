@@ -102,23 +102,17 @@ jobs:
           rm -f "$RUNNER_TEMP/secrets.json"
           npx wrangler pages deploy --branch main --commit-dirty=true | tee "$RUNNER_TEMP/site.log"
 
-      - name: Pacote do site para subir à mão (usa a API do Worker)
-        env:
-          VITE_API_URL: ${{ steps.api.outputs.url || vars.LEVAGO_API_URL }}
+      - name: Empacotar o site com a API no mesmo endereço
         run: |
-          # O painel do Pages (arrastar a pasta) não leva a pasta functions/, por isso este pacote chama o Worker.
-          if [ -z "$VITE_API_URL" ]; then
-            echo "::warning::Sem o endereço do Worker levago-api, o pacote levago-site não foi gerado. Crie a variável LEVAGO_API_URL (Settings > Secrets and variables > Actions > Variables)."
-            exit 0
-          fi
-          npm run build -w web
-          mkdir -p pacotes && cp -r web/dist pacotes/levago-site
+          mkdir -p pacotes
+          cp -r web/dist pacotes/levago-site
+          npx wrangler pages functions build functions --outfile pacotes/levago-site/_worker.js --output-routes-path pacotes/levago-site/_routes.json --compatibility-date 2025-09-01 --compatibility-flags nodejs_compat
 
       - uses: actions/upload-artifact@v4
         with:
           name: levago-site
           path: pacotes/levago-site
-          if-no-files-found: ignore
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: levago-api
