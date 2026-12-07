@@ -1,3 +1,4 @@
+import { paysuiteReady, createCheckout } from '../lib/paysuite.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
 import { manualInstructions, manualMethods, PAY_DEFAULTS, reversePlace, roadRoute, searchPlaces, startCharge } from '../lib/adapters.js';
@@ -138,7 +139,7 @@ r.post('/quotes', async (c) => {
     scheduled_at: (x) => (x === undefined || x === null || (typeof x === 'string' && !Number.isNaN(Date.parse(x))) ? null : 'Data inválida.'),
   });
   await rateLimit(c.env.DB, `quote:${u.id}`, 30, 10);
-  const limits = await getSetting(c.env.DB, 'limits', { max_weight_kg: 15, max_road_distance_m: 60000, quote_ttl_minutes: 10 });
+  const limits = await getSetting(c.env.DB, 'limits', { max_weight_kg: 15, max_road_distance_m: 25000, quote_ttl_minutes: 10 });
   const types = await getSetting<Record<string, { enabled: boolean }>>(c.env.DB, 'service_types', {});
   if (types[b.service_type] && !types[b.service_type]!.enabled) throw bad('modalidade_indisponivel', 'Esta modalidade não está disponível agora.');
 
@@ -171,6 +172,9 @@ r.post('/quotes', async (c) => {
   // salvo se o cliente tiver um crédito expresso disponível.
   const sub = await activeSubscription(c.env.DB, u.id);
   const covered = !!sub && sub.remaining > 0 && sub.service_types.includes(b.service_type) && b.weight_kg <= sub.max_weight_kg;
+  if (!covered && c.env.ENVIRONMENT === 'production' && pv.id === 'pricing-test-1') {
+    throw new ApiError(503, 'sem_tarifa', 'As entregas fora do pacote aguardam a publicação da tarifa comercial.');
+  }
   let creditAvailable = false;
   if (covered) {
     breakdown.subscription_discount_cents = breakdown.total_cents;
@@ -230,7 +234,7 @@ r.post('/orders', async (c) => {
   if (!idem || idem.length < 8 || idem.length > 80) throw bad('idempotencia', 'Falta o cabeçalho Idempotency-Key.');
   const b = need<{
     quote_id: string; recipient_name: string; recipient_phone: string; pickup_contact?: string; category: string; description: string; notes?: string;
-    payment_method: 'mpesa' | 'emola' | 'na_entrega' | 'sandbox' | 'subscricao';
+    payment_method: 'paysuite' | 'mpesa' | 'emola' | 'na_entrega' | 'sandbox' | 'subscricao';
     order_kind?: 'envio' | 'recolha';
     pickup_details?: { establishment_type: string; establishment_name: string; order_ref?: string; paid_confirmed: boolean };
     quantity?: number; declared_value_mt?: number | null; fragile?: boolean; declaration_accepted: boolean;
@@ -246,7 +250,7 @@ r.post('/orders', async (c) => {
     category: v.oneOf('documentos', 'roupa', 'comida', 'electronicos', 'medicamentos', 'compras', 'outro'),
     description: v.str(3, 300),
     notes: v.optStr(500),
-    payment_method: v.oneOf('mpesa', 'emola', 'na_entrega', 'sandbox', 'subscricao'),
+    payment_method: v.oneOf('paysuite', 'mpesa', 'emola', 'na_entrega', 'sandbox', 'subscricao'),
     order_kind: (x) => (x === undefined || x === 'envio' || x === 'recolha' ? null : 'Tipo de pedido inválido.'),
     pickup_details: (x) => {
       if (x === undefined || x === null) return null;
@@ -273,7 +277,7 @@ r.post('/orders', async (c) => {
   if (q.expires_at < nowIso()) throw bad('cotacao_expirada', 'A cotação expirou. Volte a pedir o preço.');
 
   // Revalidações no servidor (nunca confiar nos valores do cliente).
-  const limits = await getSetting(c.env.DB, 'limits', { max_weight_kg: 15, max_road_distance_m: 60000, quote_ttl_minutes: 10 });
+  const limits = await getSetting(c.env.DB, 'limits', { max_weight_kg: 15, max_road_distance_m: 25000, quote_ttl_minutes: 10 });
   const dErr = checkRoadDistance(q.road_distance_m, limits.max_road_distance_m) ?? checkWeight(q.weight_kg, limits.max_weight_kg);
   if (dErr) throw bad('limites', dErr);
   const start = q.scheduled_at ? new Date(q.scheduled_at) : new Date();
@@ -320,7 +324,7 @@ r.post('/orders', async (c) => {
     status = 'PENDENTE_ATRIBUICAO';
     paymentStatus = 'collect_on_delivery';
   } else {
-    const enabled = { ...manualMethods(pay), sandbox: pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production', subscricao: false } as Record<string, boolean>;
+    const enabled = { ...manualMethods(pay), paysuite: paysuiteReady(c.env), sandbox: pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production', subscricao: false } as Record<string, boolean>;
     if (!enabled[b.payment_method]) throw bad('metodo_indisponivel', 'Este método de pagamento ainda não está disponível.');
     status = 'AGUARDA_PAGAMENTO';
     paymentStatus = 'pending';
@@ -412,7 +416,7 @@ r.post('/orders/:id/cancel', async (c) => {
   } else if (o.payment_status === 'succeeded') {
     // Pagamento confirmado gera pedido de reembolso para o Admin aprovar (política pendente 14.2).
     extra.push(c.env.DB.prepare(
-      "INSERT INTO refunds (id, intent_id, amount_cents, reason, requested_by) SELECT ?, id, amount_cents, ?, ? FROM payment_intents WHERE order_id = ? AND status = 'succeeded' LIMIT 1",
+      "INSERT INTO refunds (id, intent_id, amount_cents, reason, requested_by) SELECT ?, id, amount_cents - refund_reserved_cents, ?, ? FROM payment_intents WHERE order_id = ? AND status = 'succeeded' AND amount_cents > refund_reserved_cents LIMIT 1",
     ).bind(uuid(), `Cancelamento pelo cliente: ${b.reason}`, u.id, o.id));
   }
   // LevaGo Safe: vários cancelamentos depois de um estafeta aceitar geram um sinal para revisão (não bloqueia).
@@ -615,18 +619,19 @@ async function orderDetail(db: Db, id: string, customerId: string): Promise<Reco
 // ------------------------------------------------------------------ Pagamentos (cliente)
 r.post('/payments/intents', async (c) => {
   const u = requireRole(c, 'customer');
-  const b = need<{ order_id?: string; subscription_id?: string; provider: 'mpesa' | 'emola' | 'sandbox'; msisdn: string }>(await c.req.json(), {
-    order_id: v.optStr(64), subscription_id: v.optStr(64), provider: v.oneOf('mpesa', 'emola', 'sandbox'), msisdn: v.phone(),
+  const b = need<{ order_id?: string; subscription_id?: string; provider: 'paysuite' | 'mpesa' | 'emola' | 'sandbox'; msisdn: string }>(await c.req.json(), {
+    order_id: v.optStr(64), subscription_id: v.optStr(64), provider: v.oneOf('paysuite', 'mpesa', 'emola', 'sandbox'), msisdn: v.phone(),
   });
   const idem = c.req.header('Idempotency-Key');
   if (!idem) throw bad('idempotencia', 'Falta o cabeçalho Idempotency-Key.');
   const existing = await one(c.env.DB, 'SELECT * FROM payment_intents WHERE idempotency_key = ? AND customer_id = ?', idem, u.id);
   if (existing) return c.json(existing);
 
+  if (!!b.order_id === !!b.subscription_id) throw bad('pagamento', 'Escolhe uma encomenda ou uma subscrição.');
   let amount = 0;
   let reference = '';
   const pay = await getSetting(c.env.DB, 'payments', PAY_DEFAULTS);
-  if (b.provider !== 'sandbox' && !manualMethods(pay)[b.provider]) throw bad('metodo_indisponivel', 'Este método de pagamento não está disponível.');
+  if (b.provider === 'paysuite' ? !paysuiteReady(c.env) : b.provider !== 'sandbox' && !manualMethods(pay)[b.provider]) throw bad('metodo_indisponivel', 'Este método de pagamento não está disponível.');
   if (b.order_id) {
     const o = await one<OrderRow>(c.env.DB, "SELECT * FROM orders WHERE id = ? AND customer_id = ?", b.order_id, u.id);
     if (!o) throw notFound();
@@ -646,6 +651,14 @@ r.post('/payments/intents', async (c) => {
 
   const id = uuid();
   const msisdn = normalizePhone(b.msisdn)!;
+  if (b.provider === 'paysuite') {
+    const inserted = await run(c.env.DB,
+      "INSERT INTO payment_intents (id,customer_id,order_id,subscription_id,provider,amount_cents,msisdn,idempotency_key) VALUES (?,?,?,?,'paysuite',?,?,?) ON CONFLICT DO NOTHING",
+      id,u.id,b.order_id ?? null,b.subscription_id ?? null,amount,msisdn,idem);
+    if (!inserted.meta.changes) throw conflict('pagamento_em_curso','Retoma o pagamento já iniciado.');
+    const checkout_url = await createCheckout(c.env,{id,amount_cents:amount,order_id:b.order_id ?? null,subscription_id:b.subscription_id ?? null});
+    return c.json({id,provider:b.provider,status:'pending',amount_cents:amount,checkout_url},201);
+  }
   const charge = await startCharge(c.env, b.provider, { id, amount_cents: amount, msisdn });
   if (!reference) reference = charge.provider_ref;
   await run(
@@ -659,15 +672,15 @@ r.post('/payments/intents', async (c) => {
 
 r.get('/payments/intents/:id', async (c) => {
   const u = requireRole(c, 'customer');
-  const pi = await one<{ id: string; provider: 'mpesa' | 'emola' | 'sandbox'; status: string; amount_cents: number; provider_ref: string; order_code: string | null }>(
+  const pi = await one<{ id: string; provider: 'paysuite' | 'mpesa' | 'emola' | 'sandbox'; status: string; amount_cents: number; provider_ref: string; order_code: string | null }>(
     c.env.DB,
-    `SELECT p.id, p.provider, p.status, p.amount_cents, p.failure_reason, p.order_id, p.subscription_id, p.provider_ref, p.manual_txn_ref, p.manual_submitted_at, p.created_at, o.code AS order_code
+    `SELECT p.id, p.provider, p.status, p.amount_cents, p.failure_reason, p.order_id, p.subscription_id, p.provider_ref, p.checkout_url, p.manual_txn_ref, p.manual_submitted_at, p.created_at, o.code AS order_code
        FROM payment_intents p LEFT JOIN orders o ON o.id = p.order_id WHERE p.id = ? AND p.customer_id = ?`,
     c.req.param('id'), u.id,
   );
   if (!pi) throw notFound();
   const pay = await getSetting(c.env.DB, 'payments', PAY_DEFAULTS);
-  return c.json({ ...pi, manual: pi.provider === 'sandbox' ? null : manualInstructions(pay, pi.provider, pi.amount_cents, pi.order_code ?? pi.provider_ref) });
+  return c.json({ ...pi, manual: pi.provider === 'sandbox' || pi.provider === 'paysuite' ? null : manualInstructions(pay, pi.provider, pi.amount_cents, pi.order_code ?? pi.provider_ref) });
 });
 
 /**
@@ -684,7 +697,7 @@ r.post('/payments/intents/:id/manual-reference', async (c) => {
     c.env.DB, 'SELECT id, provider, status, manual_txn_ref FROM payment_intents WHERE id = ? AND customer_id = ?', c.req.param('id'), u.id,
   );
   if (!pi) throw notFound();
-  if (pi.provider === 'sandbox') throw bad('metodo', 'Este pagamento não é manual.');
+  if (!['mpesa','emola'].includes(pi.provider)) throw bad('metodo', 'Este pagamento não é manual.');
   if (pi.status !== 'pending') throw conflict('pagamento_fechado', 'Este pagamento já foi analisado.');
   const ref = b.txn_ref.trim().toUpperCase();
   const used = await one(c.env.DB, 'SELECT 1 FROM payment_intents WHERE provider = ? AND upper(manual_txn_ref) = ? AND id <> ?', pi.provider, ref, pi.id);
@@ -733,14 +746,30 @@ r.post('/subscriptions', async (c) => {
   if (!plan) throw notFound('Plano não disponível.');
   const current = await activeSubscription(c.env.DB, u.id);
   if (current && current.remaining > 0) throw conflict('ja_subscrito', `Ainda tens ${current.remaining} encomendas no plano ${current.plan_name}.`);
-  await run(c.env.DB, "UPDATE subscriptions SET status = 'cancelled', cancelled_at = ? WHERE customer_id = ? AND status = 'pending_payment'", nowIso(), u.id);
+  const pay = await getSetting(c.env.DB, 'payments', PAY_DEFAULTS);
+  const manual = manualMethods(pay);
+  if (!paysuiteReady(c.env) && !manual.mpesa && !manual.emola && !(pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production')) {
+    throw conflict('metodo_indisponivel', 'O pagamento de pacotes está temporariamente indisponível.');
+  }
   const id = uuid();
   const snapshot = {
     name: plan.name, price_cents: plan.price_cents, period_days: plan.period_days, deliveries_included: plan.deliveries_included,
     max_weight_kg: plan.max_weight_kg, service_types: parseJson(plan.service_types, ['normal']),
   };
-  await run(c.env.DB, 'INSERT INTO subscriptions (id, customer_id, plan_id, plan_snapshot) VALUES (?,?,?,?)', id, u.id, b.plan_id, JSON.stringify(snapshot));
-  return c.json({ id, status: 'pending_payment', amount_cents: plan.price_cents }, 201);
+  // Serializa as escolhas do mesmo cliente, incluindo pedidos repetidos por uma ligação lenta.
+  await c.env.DB.batch([
+    c.env.DB.prepare('SELECT id FROM users WHERE id=? FOR UPDATE').bind(u.id),
+    c.env.DB.prepare(`UPDATE subscriptions s SET status='cancelled', cancelled_at=? WHERE customer_id=?
+      AND status='pending_payment' AND plan_id<>? AND NOT EXISTS (
+        SELECT 1 FROM payment_intents WHERE subscription_id=s.id AND status='pending')`).bind(nowIso(), u.id, b.plan_id),
+    c.env.DB.prepare(`INSERT INTO subscriptions (id,customer_id,plan_id,plan_snapshot)
+      SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM subscriptions WHERE customer_id=? AND status='pending_payment')`)
+      .bind(id, u.id, b.plan_id, JSON.stringify(snapshot), u.id),
+  ]);
+  const pending = await one<{id: string; plan_id: string; plan_snapshot: string}>(c.env.DB,
+    "SELECT id, plan_id, plan_snapshot FROM subscriptions WHERE customer_id=? AND status='pending_payment' ORDER BY created_at DESC LIMIT 1", u.id);
+  if (pending?.plan_id !== b.plan_id) throw conflict('pagamento_em_curso', 'Já tens outro pacote com pagamento em curso. Consulta-o em Subscrição.');
+  return c.json({ id: pending.id, status: 'pending_payment', amount_cents: parseJson(pending.plan_snapshot, snapshot).price_cents }, pending.id === id ? 201 : 200);
 });
 
 /** Subscrição do próprio cliente (usada na página de pagamento do plano). */

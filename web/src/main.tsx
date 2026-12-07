@@ -1,3 +1,4 @@
+import { Legal } from './shared/Legal';
 import { IN_APP } from './shared/inapp';
 import { Component, lazy, StrictMode, Suspense, type ComponentType, type ReactNode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -54,33 +55,6 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
       </div>
     );
   }
-}
-
-function Legal({ kind }: { kind: 'termos' | 'privacidade' }) {
-  return (
-    <div className="page">
-      <header className="page-head">
-        <button className="icon-btn" aria-label="Voltar" onClick={() => history.back()}>
-          ←
-        </button>
-        <h1>{kind === 'termos' ? 'Termos de utilização' : 'Política de privacidade'}</h1>
-      </header>
-      <div className="card stack">
-        <p>
-          <strong>Texto jurídico pendente.</strong> A especificação (secção 14) indica que os termos e a política de privacidade ainda têm de ser
-          redigidos e aprovados pela LevaGo antes do lançamento público.
-        </p>
-        {kind === 'privacidade' && (
-          <ul>
-            <li>Recolhemos nome, telemóvel, moradas de recolha e entrega, e dados das encomendas.</li>
-            <li>A localização do estafeta só é partilhada durante uma entrega activa.</li>
-            <li>Nunca guardamos o PIN da carteira móvel.</li>
-            <li>Pode pedir a eliminação da conta em Perfil.</li>
-          </ul>
-        )}
-      </div>
-    </div>
-  );
 }
 
 /**

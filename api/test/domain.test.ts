@@ -13,10 +13,10 @@ const HOURS: HoursRow[] = [
   { weekday: 6, opens_at: '17:00', closes_at: '22:00' },
 ];
 
-describe('BR-01 distância por estrada até 15 km', () => {
-  it('aceita 15,0 km e rejeita 15,1 km', () => {
-    expect(checkRoadDistance(15_000)).toBeNull();
-    expect(checkRoadDistance(15_100)).toMatch(/15\.1 km/);
+describe('BR-01 distância por estrada até 25 km', () => {
+  it('aceita 25,0 km e rejeita 25,1 km', () => {
+    expect(checkRoadDistance(25_000)).toBeNull();
+    expect(checkRoadDistance(25_100)).toMatch(/25\.1 km/);
   });
   it('rejeita distância inválida', () => {
     expect(checkRoadDistance(0)).not.toBeNull();

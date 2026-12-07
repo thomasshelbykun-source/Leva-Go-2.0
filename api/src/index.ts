@@ -10,6 +10,7 @@ import auth from './routes/auth.js';
 import courier from './routes/courier.js';
 import customer from './routes/customer.js';
 import payments from './routes/payments.js';
+import { paysuiteReady } from './lib/paysuite.js';
 import { manualMethods, PAY_DEFAULTS } from './lib/adapters.js';
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -36,6 +37,8 @@ export function loadEnv(bindings?: Vars0): Env {
     // Serviços públicos de teste; troque por servidores próprios em produção.
     ROUTING_OSRM_URL: e.ROUTING_OSRM_URL ?? 'https://router.project-osrm.org',
     GEOCODER_URL: e.GEOCODER_URL ?? 'https://nominatim.openstreetmap.org',
+    PAYSUITE_API_TOKEN: e.PAYSUITE_API_TOKEN,
+    PAYSUITE_WEBHOOK_SECRET: e.PAYSUITE_WEBHOOK_SECRET,
     PAYMENTS_WEBHOOK_SECRET: e.PAYMENTS_WEBHOOK_SECRET,
     SMS_PROVIDER_URL: e.SMS_PROVIDER_URL,
     SMS_PROVIDER_KEY: e.SMS_PROVIDER_KEY,
@@ -91,6 +94,13 @@ app.use('*', async (c, next) => {
 
 app.onError((err, c) => {
   if (err instanceof ApiError) return c.json({ error: err.code, message: err.message, details: err.details ?? null }, err.status as 400);
+  const pgError = err as { code?: string; constraint?: string };
+  if (pgError.code === 'P0001' && err.message.includes('refund_exceeds_paid_amount')) {
+    return c.json({error: 'valor', message: 'O valor disponível para reembolso mudou. Actualiza o pagamento.'}, 409);
+  }
+  if (pgError.code === '23505' && pgError.constraint === 'refunds_transfer_reference') {
+    return c.json({error: 'referencia_em_uso', message: 'A referência desta transferência já foi registada.'}, 409);
+  }
   if (err instanceof SyntaxError) return c.json({ error: 'json_invalido', message: 'Pedido mal formado.' }, 400);
   console.error(err);
   // ref: só o tipo do erro (sem dados), para o ecrã mostrar de onde vem a falha.
@@ -106,21 +116,24 @@ app.get('/v1/config', async (c) => {
   const zones = await all<{ id: string; name: string; kind: string; polygon: string; city: string }>(db, 'SELECT id, name, kind, polygon, city FROM service_zones WHERE active = 1');
   const settings = Object.fromEntries((await all<{ key: string; value: string }>(db, "SELECT key, value FROM system_settings WHERE key IN ('company','limits','service_types','app','scheduling')")).map((s) => [s.key, parseJson(s.value, {})]));
   const pay = await getSetting(db, 'payments', PAY_DEFAULTS);
-  const pricing = await one<{ version: number }>(db, "SELECT version FROM pricing_versions WHERE status = 'published' ORDER BY version DESC LIMIT 1");
+  const pricing = await one<{ id: string; version: number }>(db, "SELECT id, version FROM pricing_versions WHERE status = 'published' ORDER BY version DESC LIMIT 1");
   const now = fitsBusinessHours(new Date(), 0, hours);
   return c.json({
     ...envFlags(c.env),
     ...settings,
+    api_revision: 6,
     hours,
     open_now: now.ok,
     zones: zones.map((z) => ({ ...z, polygon: parseJson(z.polygon, []) })),
+    registration_sms_available: c.env.ENVIRONMENT !== 'production' || Boolean(c.env.SMS_PROVIDER_URL && c.env.SMS_PROVIDER_KEY),
     payment_methods: {
       // M-Pesa e e-Mola manuais: só aparecem quando o Admin os liga e indica o número que recebe.
       ...manualMethods(pay),
+      paysuite: paysuiteReady(c.env),
       sandbox: pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production',
       na_entrega: pay.pay_on_delivery_enabled,
     },
-    pricing_published: !!pricing,
+    pricing_published: !!pricing && (c.env.ENVIRONMENT !== 'production' || pricing.id !== 'pricing-test-1'),
   });
 });
 
@@ -151,7 +164,14 @@ export async function housekeeping(env: Env) {
     if (pending) continue;
     await transition(db, o, 'CANCELADO' as OrderStatus, { id: null, role: 'system' }, { note: 'Pagamento não concluído em 30 minutos', set: { cancel_reason: 'Pagamento não concluído' } });
   }
-  await run(db, "UPDATE payment_intents SET status = 'failed', failure_reason = 'Sem confirmação do provedor', updated_at = ? WHERE status = 'pending' AND manual_txn_ref IS NULL AND created_at < ?", nowIso(), new Date(Date.now() - 60 * 60_000).toISOString());
+  await run(db, "UPDATE payment_intents SET status = 'failed', failure_reason = 'Sem confirmação do provedor', updated_at = ? WHERE status = 'pending' AND provider <> 'paysuite' AND manual_txn_ref IS NULL AND created_at < ?", nowIso(), new Date(Date.now() - 60 * 60_000).toISOString());
+  const expiring = await all<{id: string; customer_id: string}>(db,
+    "SELECT id, customer_id FROM subscriptions WHERE status='active' AND current_period_end > ? AND current_period_end <= ?",
+    nowIso(), new Date(Date.now() + 3 * 86_400_000).toISOString());
+  for (const plan of expiring) {
+    await notifyStmt(db, plan.customer_id, `sub:${plan.id}:ending`, 'subscricao', 'O teu pacote termina em breve',
+      'Consulta a data em Planos. Quando o período terminar, podes contratar um novo pacote.').run();
+  }
   const ended = await all<{ id: string; customer_id: string }>(db, "SELECT id, customer_id FROM subscriptions WHERE status = 'active' AND current_period_end < ?", nowIso());
   for (const s of ended) {
     await db.batch([

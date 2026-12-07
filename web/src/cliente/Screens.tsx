@@ -246,10 +246,13 @@ export function PlanGrid({ plans, recommended, supplement }: { plans: any[]; rec
   const { api } = useSession();
   const nav = useNavigate();
   const a = useAction();
+  const cfg = useConfig();
+  const canPay = cfg && (cfg.payment_methods.paysuite || cfg.payment_methods.mpesa || cfg.payment_methods.emola || cfg.payment_methods.sandbox);
   if (!plans?.length) return <Empty title="Sem planos publicados" text="Os planos ainda não estão disponíveis." />;
   return (
     <div className="cx-plans">
       <h3 className="cx-h">Planos de subscrição</h3>
+      {cfg && !canPay && <Notice>As compras de pacotes estão temporariamente indisponíveis. Contacta o Apoio.</Notice>}
       <div className="cx-plan-grid">
         {plans.map((p) => (
           <div key={p.id} className={`cx-plan ${p.id === recommended ? 'cx-plan-rec' : ''}`}>
@@ -263,7 +266,7 @@ export function PlanGrid({ plans, recommended, supplement }: { plans: any[]; rec
             <button
               type="button"
               className={`cx-btn ${p.id === recommended ? 'cx-btn-primary' : ''}`}
-              disabled={a.busy}
+              disabled={a.busy || !canPay}
               onClick={async () => {
                 const s = await a.run(() => api.post<{ id: string }>('/subscriptions', { plan_id: p.id }));
                 if (s) nav(`/cliente/pagar-plano/${s.id}`);
@@ -336,10 +339,7 @@ export function Orders() {
 // ------------------------------------------------------------------ Planos e subscrição
 export function Plans() {
   const { api } = useSession();
-  const nav = useNavigate();
   const q = useLoad(() => api.get('/plans'), []);
-  const a = useAction();
-  const [cancel, setCancel] = useState(false);
   return (
     <Page title="Planos" back="/cliente">
       <Loaded q={q}>
@@ -354,32 +354,12 @@ export function Plans() {
                     ['Válida até', dateTime(d.active.period_end)],
                     ['Modalidades', d.active.service_types.map((s: string) => SERVICE[s]).join(', ')],
                     ['Peso máximo', `${d.active.max_weight_kg} kg`],
-                    ['Renovação automática', d.active.auto_renew ? 'Sim' : 'Não'],
+                    ['Renovação', 'Manual. Volta a Planos no fim do período.'],
                   ]}
                 />
-                {d.active.auto_renew && (
-                  <Button kind="ghost" onClick={() => setCancel(true)}>
-                    Cancelar renovação
-                  </Button>
-                )}
               </Card>
             )}
             {(!d.active || d.active.remaining <= 0) && <PlanGrid plans={d.plans} recommended="plano-plus" />}
-            <ErrorBox error={a.error} />
-            {cancel && (
-              <Confirm
-                title="Cancelar renovação?"
-                text="As entregas do período já pago continuam disponíveis até ao fim."
-                confirmLabel="Cancelar renovação"
-                danger
-                onClose={() => setCancel(false)}
-                onConfirm={async () => {
-                  await api.post(`/subscriptions/${d.active.id}/cancel`);
-                  await q.reload();
-                  return true;
-                }}
-              />
-            )}
           </div>
         )}
       </Loaded>

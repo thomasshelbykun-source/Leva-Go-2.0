@@ -102,7 +102,7 @@ export function slotsForDay(date: string, hours: HoursRow[], slotMin: number, no
 
 // ------------------------------------------------------------------ Limites
 export const MAX_WEIGHT_KG = 15;
-export const MAX_ROAD_DISTANCE_M = 15_000;
+export const MAX_ROAD_DISTANCE_M = 25_000;
 
 export function checkWeight(weightKg: number, max = MAX_WEIGHT_KG): string | null {
   if (!Number.isFinite(weightKg) || weightKg <= 0) return 'O peso tem de ser maior que 0 kg.';

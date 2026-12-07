@@ -1,6 +1,8 @@
+import { useConfig } from './config';
+import { Legal, legalVersion } from './Legal';
 import { IN_APP } from './inapp';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { setToken } from './api';
 import { Button, ErrorBox, Field, Notice, useAction } from './ui';
 import { useSession } from './session';
@@ -227,6 +229,9 @@ export function Login() {
 export function Register() {
   const s = useSession();
   const nav = useNavigate();
+  const [params] = useSearchParams();
+  const document = params.get('documento');
+  const emailRequired = useConfig()?.registration_sms_available === false;
   const [f, setF] = useState({ name: '', phone: '', email: '', password: '', consent_terms: false, consent_privacy: false });
   const [ver, setVer] = useState<{ verification_id: string; dev_code?: string } | null>(null);
   const [code, setCode] = useState('');
@@ -239,9 +244,10 @@ export function Register() {
     nav(courier ? `${s.base}/candidatura` : s.base, { replace: true });
   };
 
+  if (document === 'termos' || document === 'privacidade') return <Legal kind={document} onBack={() => nav(-1)} />;
   if (ver) {
     return (
-      <AuthPage variant="navy" title="Confirmar e-mail" sub={`Enviámos um código de 6 dígitos para ${f.email}. Vê também a pasta de spam.`}>
+      <AuthPage variant="navy" title={f.email.trim() ? "Confirmar e-mail" : "Confirmar telemóvel"} sub={f.email.trim() ? `Enviámos um código para ${f.email}. Vê também a pasta de spam.` : `Enviámos um código por SMS para ${f.phone}.`}>
         <form
           className="au-form"
           onSubmit={async (e) => {
@@ -277,7 +283,7 @@ export function Register() {
         onSubmit={async (e) => {
           e.preventDefault();
           const r = await a.run(() =>
-            s.api.post<{ token?: string; verification_id?: string; dev_code?: string }>('/auth/register/start', { ...f, email: f.email.trim() || undefined, app: s.app }),
+            s.api.post<{ token?: string; verification_id?: string; dev_code?: string }>('/auth/register/start', { ...f, legal_version: legalVersion, email: f.email.trim() || undefined, app: s.app }),
           );
           if (r?.token) await done(r.token);
           else if (r?.verification_id) setVer({ verification_id: r.verification_id, dev_code: r.dev_code });
@@ -289,17 +295,17 @@ export function Register() {
         <IconField icon="phone" label="Telemóvel" required hint="Vodacom, Tmcel ou Movitel (8X XXX XXXX)" hintIcon="info" error={fieldErr('phone')}>
           <PhoneInput value={f.phone} onChange={(v) => setF({ ...f, phone: v })} />
         </IconField>
-        <IconField icon="mail" label="E-mail (opcional)" hint="Se indicares, enviaremos o código de confirmação para este e-mail." error={fieldErr('email')}>
-          <input type="email" autoComplete="email" value={f.email} onChange={set('email')} placeholder="Ex.: eduardo@gmail.com" />
+        <IconField icon="mail" label={emailRequired ? "E-mail" : "E-mail (opcional)"} required={emailRequired} hint={emailRequired ? "Enviamos o código de confirmação para este e-mail." : "Se deixares o e-mail vazio, enviamos o código por SMS."} error={fieldErr('email')}>
+          <input type="email" required={emailRequired} autoComplete="email" value={f.email} onChange={set('email')} placeholder="Ex.: eduardo@gmail.com" />
         </IconField>
         <IconField icon="lock" label="Palavra-passe" required hint="Mínimo de 8 caracteres, com letras e números." hintIcon="shieldCheck" error={fieldErr('password')}>
           <PasswordInput autoComplete="new-password" value={f.password} onChange={(v) => setF({ ...f, password: v })} placeholder="Cria uma palavra-passe" />
         </IconField>
         <label className="au-check">
-          <input type="checkbox" checked={f.consent_terms} onChange={set('consent_terms')} /> <span>Aceito os <Link to="/termos">Termos de Utilização</Link></span>
+          <input type="checkbox" checked={f.consent_terms} onChange={set('consent_terms')} /> <span>Aceito os <Link to="?documento=termos">Termos de Utilização</Link></span>
         </label>
         <label className="au-check">
-          <input type="checkbox" checked={f.consent_privacy} onChange={set('consent_privacy')} /> <span>Aceito a <Link to="/privacidade">Política de Privacidade</Link></span>
+          <input type="checkbox" checked={f.consent_privacy} onChange={set('consent_privacy')} /> <span>Aceito a <Link to="?documento=privacidade">Política de Privacidade</Link></span>
         </label>
         <ErrorBox error={a.error} />
         <SubmitButton busy={a.busy} disabled={!f.consent_terms || !f.consent_privacy}>

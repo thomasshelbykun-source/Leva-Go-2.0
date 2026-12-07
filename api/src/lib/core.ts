@@ -11,6 +11,8 @@ export interface Env {
   CORS_ORIGINS: string;
   ROUTING_OSRM_URL?: string;
   GEOCODER_URL?: string;
+  PAYSUITE_API_TOKEN?: string;
+  PAYSUITE_WEBHOOK_SECRET?: string;
   PAYMENTS_WEBHOOK_SECRET?: string;
   SMS_PROVIDER_URL?: string;
   SMS_PROVIDER_KEY?: string;

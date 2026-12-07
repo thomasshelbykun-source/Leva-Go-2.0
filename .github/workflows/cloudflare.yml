@@ -53,17 +53,28 @@ jobs:
         working-directory: api
         run: npx wrangler deploy --dry-run --outdir ../pacotes/levago-api
 
+      - name: Aplicar as migrações antes da publicação
+        if: steps.modo.outputs.auto == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: npm run db:migrate -w api
+
       - name: Publicar a API
         id: api
         if: steps.modo.outputs.auto == 'true'
         working-directory: api
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PAYSUITE_API_TOKEN: ${{ secrets.PAYSUITE_API_TOKEN }}
+          PAYSUITE_WEBHOOK_SECRET: ${{ secrets.PAYSUITE_WEBHOOK_SECRET }}
+          SMS_PROVIDER_URL: ${{ secrets.SMS_PROVIDER_URL }}
+          SMS_PROVIDER_KEY: ${{ secrets.SMS_PROVIDER_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           # Só envia os segredos que existem no GitHub; os outros ficam como estão na Cloudflare.
-          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","CRON_SECRET"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
+          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","CRON_SECRET","PAYSUITE_API_TOKEN","PAYSUITE_WEBHOOK_SECRET","SMS_PROVIDER_URL","SMS_PROVIDER_KEY"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
+          set -eo pipefail
           npx wrangler deploy --secrets-file "$RUNNER_TEMP/secrets.json" | tee "$RUNNER_TEMP/api.log"
           rm -f "$RUNNER_TEMP/secrets.json"
           url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' "$RUNNER_TEMP/api.log" | head -1)
@@ -77,32 +88,33 @@ jobs:
         if: steps.modo.outputs.auto == 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PAYSUITE_API_TOKEN: ${{ secrets.PAYSUITE_API_TOKEN }}
+          PAYSUITE_WEBHOOK_SECRET: ${{ secrets.PAYSUITE_WEBHOOK_SECRET }}
+          SMS_PROVIDER_URL: ${{ secrets.SMS_PROVIDER_URL }}
+          SMS_PROVIDER_KEY: ${{ secrets.SMS_PROVIDER_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
+          set -eo pipefail
           npx wrangler pages project create levago --production-branch main 2>/dev/null || true
-          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","CRON_SECRET"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
-          npx wrangler pages secret bulk "$RUNNER_TEMP/secrets.json" --project-name levago || true
+          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","CRON_SECRET","PAYSUITE_API_TOKEN","PAYSUITE_WEBHOOK_SECRET","SMS_PROVIDER_URL","SMS_PROVIDER_KEY"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
+          npx wrangler pages secret bulk "$RUNNER_TEMP/secrets.json" --project-name levago
           rm -f "$RUNNER_TEMP/secrets.json"
           npx wrangler pages deploy --branch main --commit-dirty=true | tee "$RUNNER_TEMP/site.log"
 
-      - name: Pacote do site para subir à mão (usa a API do Worker)
-        env:
-          VITE_API_URL: ${{ steps.api.outputs.url || vars.LEVAGO_API_URL }}
+      - name: Empacotar o site com a API no mesmo endereço
         run: |
-          # O painel do Pages (arrastar a pasta) não leva a pasta functions/, por isso este pacote chama o Worker.
-          if [ -z "$VITE_API_URL" ]; then
-            echo "::warning::Sem o endereço do Worker levago-api, o pacote levago-site não foi gerado. Crie a variável LEVAGO_API_URL (Settings > Secrets and variables > Actions > Variables)."
-            exit 0
-          fi
-          npm run build -w web
-          mkdir -p pacotes && cp -r web/dist pacotes/levago-site
+          mkdir -p pacotes
+          cp -r web/dist pacotes/levago-site
+          npx wrangler pages functions build functions --outdir "$RUNNER_TEMP/pages-worker" --output-routes-path pacotes/levago-site/_routes.json --compatibility-date 2025-09-01 --compatibility-flags nodejs_compat
+          test "$(find "$RUNNER_TEMP/pages-worker" -type f | wc -l)" -eq 1
+          cp "$RUNNER_TEMP/pages-worker/index.js" pacotes/levago-site/_worker.js
 
       - uses: actions/upload-artifact@v4
         with:
           name: levago-site
           path: pacotes/levago-site
-          if-no-files-found: ignore
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: levago-api
