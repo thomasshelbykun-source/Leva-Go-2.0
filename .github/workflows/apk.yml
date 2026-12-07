@@ -37,7 +37,41 @@ jobs:
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
       - name: Construir APK
-        run: flutter build apk --release --build-number=${{ github.run_number }}
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SIGNER_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/levago-release.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          test -n "$KEYSTORE_B64"
+          test -n "$SIGNER_SHA256"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          python3 tool/sign_release.py
+          flutter build apk --release --build-number="$GITHUB_RUN_NUMBER" --build-name="2.0.$GITHUB_RUN_NUMBER"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          details=$("$signer" verify --print-certs build/app/outputs/flutter-apk/app-release.apk)
+          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$details")
+          expected=$(tr -d ':' <<< "$SIGNER_SHA256" | tr '[:upper:]' '[:lower:]')
+          [[ "$actual" =~ ^[0-9a-f]{64}$ ]]
+          test "$actual" = "$expected"
+          if grep -qi 'CN=Android Debug' <<< "$details"; then exit 1; fi
+      - name: Activar aceleração do emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Instalar e abrir o APK assinado
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: bash mobile/tool/test_apk.sh mobile/build/app/outputs/flutter-apk/app-release.apk
       - name: Renomear
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk build/LevaGo-2.0.${{ github.run_number }}.apk
@@ -53,9 +87,9 @@ jobs:
           name: LevaGo Android 2.0.${{ github.run_number }}
           prerelease: true
           body: |
-            APK de teste da LevaGo (Cliente, Estafeta e Admin).
+            APK da LevaGo (Cliente, Estafeta e Admin).
             Abre o site https://levago.pages.dev dentro da app.
-            Assinado com a chave de teste: não publicar na Play Store com esta versão.
+            Certificado de produção verificado durante a compilação.
           files: mobile/build/LevaGo-2.0.${{ github.run_number }}.apk
       # Endereço fixo para o botão «Baixar a app Android» do site:
       # https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/download/apk-latest/LevaGo.apk

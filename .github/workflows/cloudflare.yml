@@ -53,17 +53,28 @@ jobs:
         working-directory: api
         run: npx wrangler deploy --dry-run --outdir ../pacotes/levago-api
 
+      - name: Aplicar as migrações antes da publicação
+        if: steps.modo.outputs.auto == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: npm run db:migrate -w api
+
       - name: Publicar a API
         id: api
         if: steps.modo.outputs.auto == 'true'
         working-directory: api
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PAYSUITE_API_TOKEN: ${{ secrets.PAYSUITE_API_TOKEN }}
+          PAYSUITE_WEBHOOK_SECRET: ${{ secrets.PAYSUITE_WEBHOOK_SECRET }}
+          SMS_PROVIDER_URL: ${{ secrets.SMS_PROVIDER_URL }}
+          SMS_PROVIDER_KEY: ${{ secrets.SMS_PROVIDER_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           # Só envia os segredos que existem no GitHub; os outros ficam como estão na Cloudflare.
-          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","CRON_SECRET"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
+          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","CRON_SECRET","PAYSUITE_API_TOKEN","PAYSUITE_WEBHOOK_SECRET","SMS_PROVIDER_URL","SMS_PROVIDER_KEY"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
+          set -eo pipefail
           npx wrangler deploy --secrets-file "$RUNNER_TEMP/secrets.json" | tee "$RUNNER_TEMP/api.log"
           rm -f "$RUNNER_TEMP/secrets.json"
           url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' "$RUNNER_TEMP/api.log" | head -1)
@@ -77,12 +88,17 @@ jobs:
         if: steps.modo.outputs.auto == 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PAYSUITE_API_TOKEN: ${{ secrets.PAYSUITE_API_TOKEN }}
+          PAYSUITE_WEBHOOK_SECRET: ${{ secrets.PAYSUITE_WEBHOOK_SECRET }}
+          SMS_PROVIDER_URL: ${{ secrets.SMS_PROVIDER_URL }}
+          SMS_PROVIDER_KEY: ${{ secrets.SMS_PROVIDER_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
+          set -eo pipefail
           npx wrangler pages project create levago --production-branch main 2>/dev/null || true
-          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","CRON_SECRET"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
-          npx wrangler pages secret bulk "$RUNNER_TEMP/secrets.json" --project-name levago || true
+          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","CRON_SECRET","PAYSUITE_API_TOKEN","PAYSUITE_WEBHOOK_SECRET","SMS_PROVIDER_URL","SMS_PROVIDER_KEY"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
+          npx wrangler pages secret bulk "$RUNNER_TEMP/secrets.json" --project-name levago
           rm -f "$RUNNER_TEMP/secrets.json"
           npx wrangler pages deploy --branch main --commit-dirty=true | tee "$RUNNER_TEMP/site.log"
 
