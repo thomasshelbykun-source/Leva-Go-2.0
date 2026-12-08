@@ -1,4 +1,8 @@
 """Reproduz o gesto de pinça com dois dedos no APK instalado num emulador."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
 import sys
 import time
 
@@ -21,13 +25,29 @@ def test_zoom(expect_zoom):
     view = device(packageName="mz.levago.levago", className="android.webkit.WebView")
     assert view.wait(timeout=60), "A WebView da LevaGo não abriu."
     # Só usa a página pública. Aguardar texto evita tomar um ecrã vazio por um teste aprovado.
-    deadline = time.monotonic() + 90
+    label = "anterior" if expect_zoom else "nova"
+    folder = Path(os.environ.get("RUNNER_TEMP", ".")) / "ensaio-zoom"
+    folder.mkdir(exist_ok=True)
+    screen = folder / (label + ".png")
+    deadline = time.monotonic() + 65
     while time.monotonic() < deadline:
         tree = device.dump_hierarchy()
-        if any(label in tree for label in ("Criar conta", "Quelimane", "Mudar de área", "Entrar")):
+        device.screenshot(str(screen))
+        (folder / (label + ".xml")).write_text(tree)
+        page_text = tree
+        if shutil.which("tesseract"):
+            page_text += subprocess.run(["tesseract", str(screen), "stdout"], capture_output=True, text=True).stdout
+        if any(word in page_text.casefold() for word in ("criar conta", "quelimane", "mudar de", "entrar", "encomendas")):
+            print("Página pública identificada.", flush=True)
             break
+        if "tentar de novo" in page_text.casefold():
+            retry = device(textMatches="(?i).*tentar de novo.*")
+            if retry.exists:
+                retry.click()
         time.sleep(2)
     else:
+        print("Hierarquia da instalação de teste:", tree[:8000], flush=True)
+        print("OCR da instalação de teste:", page_text[len(tree):], flush=True)
         raise RuntimeError("A página pública não apresentou o seu conteúdo no emulador.")
     for attempt in range(15):
         before = content(device)
@@ -38,7 +58,10 @@ def test_zoom(expect_zoom):
         raise RuntimeError("A página não ficou estável antes do gesto.")
     assert view.gesture((0.44, 0.48), (0.56, 0.52), (0.12, 0.37), (0.88, 0.63), steps=45), "O Android não injectou o gesto."
     time.sleep(1)
-    change = difference(before, content(device))
+    after = content(device)
+    before.save(folder / (label + "-antes.png"))
+    after.save(folder / (label + "-depois.png"))
+    change = difference(before, after)
     print(f"Variação média do ecrã após a pinça (0–255): {change:.2f}", flush=True)
     if expect_zoom:
         assert change > 5, "Não se reproduziu o zoom da versão anterior neste ensaio."

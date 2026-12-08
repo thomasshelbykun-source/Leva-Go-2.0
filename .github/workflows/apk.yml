@@ -29,6 +29,7 @@ jobs:
           "$build_tools/zipalign" -P 16 -c 4 "$APK"
       - name: Preparar o teste do gesto e a actualização da versão anterior
         run: |
+          command -v tesseract || (sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr)
           python -m venv "$RUNNER_TEMP/ambiente"
           "$RUNNER_TEMP/ambiente/bin/pip" --disable-pip-version-check install uiautomator2==3.3.3
           curl -fsSL --retry 3 https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/download/apk-17/LevaGo-2.0.17.apk -o "$RUNNER_TEMP/anterior.apk"
@@ -38,16 +39,29 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Ligar o emulador à página pública através do runner
+        run: |
+          curl -fsSL --retry 3 'https://levago.pages.dev/?app=android' -o "$RUNNER_TEMP/boas-vindas.html"
+          mkdir -p "$RUNNER_TEMP/ensaio-zoom"
+          nohup python -u mobile/tool/ponte_teste.py > "$RUNNER_TEMP/ensaio-zoom/rede.txt" 2>&1 &
       - name: Instalar e abrir o APK de distribuição em Android 15
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
           script: |
+            adb reverse tcp:8834 tcp:8834
+            adb shell settings put global http_proxy 127.0.0.1:8834
             bash mobile/tool/test_apk.sh "$RUNNER_TEMP/anterior.apk"
             "$RUNNER_TEMP/ambiente/bin/python" mobile/tool/test_zoom.py --versao-anterior
             bash mobile/tool/test_apk.sh distribuicao/LevaGo-2.0.22.apk
             "$RUNNER_TEMP/ambiente/bin/python" mobile/tool/test_zoom.py
+      - name: Guardar a comparação dos gestos
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ensaio-do-zoom
+          path: ${{ runner.temp }}/ensaio-zoom/
       - name: Verificar o endereço que a aplicação abre
         run: |
           curl -fsSL --retry 3 'https://levago.pages.dev/?app=android' -o "$RUNNER_TEMP/sitio.html"
