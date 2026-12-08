@@ -18,3 +18,9 @@ if '<queries>' in xml and 'android.intent.action.DIAL' not in xml:
     xml = xml.replace('<queries>', '<queries>\n        <intent><action android:name="android.intent.action.DIAL"/></intent>\n        <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>', 1)
 manifest.write_text(xml, encoding='utf-8')
 print(xml)
+
+# A actividade da LevaGo mantém a largura do formulário durante gestos de pinça.
+activity = Path('android/app/src/main/kotlin/mz/levago/levago/MainActivity.kt')
+if not activity.is_file():
+    raise SystemExit(f'Actividade Android em falta: {activity}')
+activity.write_text(Path('tool/MainActivity.kt').read_text(encoding='utf-8'), encoding='utf-8')
