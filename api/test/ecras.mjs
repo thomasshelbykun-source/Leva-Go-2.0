@@ -252,6 +252,20 @@ export async function testarEcras(ctx) {
       ok(await page.getByRole('button', { name: 'Guardar comissão' }).isDisabled(), 'painel bloqueia percentagens acima de 100%');
       await context.close();
     }
+    {
+      const { page, context } = await open('admin', '/admin/pagamentos');
+      await page.getByRole('link', {name:'Configurar PaySuite'}).click();
+      const token = page.getByLabel(/Token da API/);
+      const webhook = page.getByLabel(/Segredo do webhook/);
+      ok(await token.getAttribute('type') === 'password' && await webhook.getAttribute('type') === 'password', 'os dois campos PaySuite estão mascarados');
+      ok(await token.inputValue() === '' && await webhook.inputValue() === '', 'o painel reabre sem revelar credenciais');
+      await token.fill('token-teste-do-formulario');
+      await page.getByRole('button', {name:'Guardar PaySuite'}).click();
+      await page.getByText('Configuração da PaySuite guardada.').waitFor();
+      await page.reload();
+      ok(await token.inputValue() === '' && await page.getByText('Gravado. Preencha apenas para substituir.').count() === 2, 'guarda no painel, conserva o outro campo e reabre ambos como gravados');
+      await context.close();
+    }
     await screen('admin', '/admin/zonas', ['Zonas e cobertura', 'Bairros'], 'Zonas e cobertura');
     await screen('admin', '/admin/seguranca', 'Segurança', 'Centro de segurança');
     await screen('admin', '/admin/suporte', 'Apoio', 'Apoio (tickets)');

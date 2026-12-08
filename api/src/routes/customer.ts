@@ -1,4 +1,5 @@
-import { paysuiteReady, createCheckout } from '../lib/paysuite.js';
+import { paySuiteConfig, paysuiteReady } from '../lib/paysuite-config.js';
+import { createCheckout } from '../lib/paysuite.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
 import { manualInstructions, manualMethods, PAY_DEFAULTS, reversePlace, roadRoute, searchPlaces, startCharge } from '../lib/adapters.js';
@@ -324,7 +325,7 @@ r.post('/orders', async (c) => {
     status = 'PENDENTE_ATRIBUICAO';
     paymentStatus = 'collect_on_delivery';
   } else {
-    const enabled = { ...manualMethods(pay), paysuite: paysuiteReady(c.env), sandbox: pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production', subscricao: false } as Record<string, boolean>;
+    const enabled = { ...manualMethods(pay), paysuite: await paysuiteReady(c.env), sandbox: pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production', subscricao: false } as Record<string, boolean>;
     if (!enabled[b.payment_method]) throw bad('metodo_indisponivel', 'Este método de pagamento ainda não está disponível.');
     status = 'AGUARDA_PAGAMENTO';
     paymentStatus = 'pending';
@@ -631,7 +632,7 @@ r.post('/payments/intents', async (c) => {
   let amount = 0;
   let reference = '';
   const pay = await getSetting(c.env.DB, 'payments', PAY_DEFAULTS);
-  if (b.provider === 'paysuite' ? !paysuiteReady(c.env) : b.provider !== 'sandbox' && !manualMethods(pay)[b.provider]) throw bad('metodo_indisponivel', 'Este método de pagamento não está disponível.');
+  if (b.provider !== 'paysuite' && b.provider !== 'sandbox' && !manualMethods(pay)[b.provider]) throw bad('metodo_indisponivel', 'Este método de pagamento não está disponível.');
   if (b.order_id) {
     const o = await one<OrderRow>(c.env.DB, "SELECT * FROM orders WHERE id = ? AND customer_id = ?", b.order_id, u.id);
     if (!o) throw notFound();
@@ -652,11 +653,13 @@ r.post('/payments/intents', async (c) => {
   const id = uuid();
   const msisdn = normalizePhone(b.msisdn)!;
   if (b.provider === 'paysuite') {
+    const gateway = await paySuiteConfig(c.env);
+    if (!gateway.ready) throw bad('metodo_indisponivel', 'A PaySuite está desligada.');
     const inserted = await run(c.env.DB,
-      "INSERT INTO payment_intents (id,customer_id,order_id,subscription_id,provider,amount_cents,msisdn,idempotency_key) VALUES (?,?,?,?,'paysuite',?,?,?) ON CONFLICT DO NOTHING",
-      id,u.id,b.order_id ?? null,b.subscription_id ?? null,amount,msisdn,idem);
+      "INSERT INTO payment_intents (id,customer_id,order_id,subscription_id,provider,amount_cents,msisdn,idempotency_key,paysuite_version) VALUES (?,?,?,?,'paysuite',?,?,?,?) ON CONFLICT DO NOTHING",
+      id,u.id,b.order_id ?? null,b.subscription_id ?? null,amount,msisdn,idem,gateway.row.version);
     if (!inserted.meta.changes) throw conflict('pagamento_em_curso','Retoma o pagamento já iniciado.');
-    const checkout_url = await createCheckout(c.env,{id,amount_cents:amount,order_id:b.order_id ?? null,subscription_id:b.subscription_id ?? null});
+    const checkout_url = await createCheckout(c.env,{id,amount_cents:amount,order_id:b.order_id ?? null,subscription_id:b.subscription_id ?? null}, gateway.token);
     return c.json({id,provider:b.provider,status:'pending',amount_cents:amount,checkout_url},201);
   }
   const charge = await startCharge(c.env, b.provider, { id, amount_cents: amount, msisdn });
@@ -748,7 +751,7 @@ r.post('/subscriptions', async (c) => {
   if (current && current.remaining > 0) throw conflict('ja_subscrito', `Ainda tens ${current.remaining} encomendas no plano ${current.plan_name}.`);
   const pay = await getSetting(c.env.DB, 'payments', PAY_DEFAULTS);
   const manual = manualMethods(pay);
-  if (!paysuiteReady(c.env) && !manual.mpesa && !manual.emola && !(pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production')) {
+  if (!(await paysuiteReady(c.env)) && !manual.mpesa && !manual.emola && !(pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production')) {
     throw conflict('metodo_indisponivel', 'O pagamento de pacotes está temporariamente indisponível.');
   }
   const id = uuid();

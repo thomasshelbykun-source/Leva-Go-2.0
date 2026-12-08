@@ -1,3 +1,4 @@
+import { paySuiteAdminStatus, paySuiteConfig, sealPaySuite } from '../lib/paysuite-config.js';
 import type { Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
 import { roadRoute } from '../lib/adapters.js';
@@ -830,6 +831,42 @@ r.get('/settings', async (c) => {
   const hours = await all(c.env.DB, 'SELECT * FROM business_hours ORDER BY weekday, opens_at');
   const admins = await all(c.env.DB, "SELECT u.id, u.name, u.phone, r.role, r.created_at FROM user_roles r JOIN users u ON u.id = r.user_id WHERE r.role IN ('admin','super_admin') ORDER BY u.name");
   return c.json({ settings: settings.map((s) => ({ ...s, value: parseJson(s.value, {}) })), hours, admins: admins.map((a) => ({ ...a, phone: maskPhone(String(a.phone)) })) });
+});
+
+r.get('/settings/paysuite', async (c) => {
+  admin(c);
+  return c.json(paySuiteAdminStatus(await paySuiteConfig(c.env)));
+});
+
+r.put('/settings/paysuite', async (c) => {
+  const u = admin(c);
+  if (!u.roles.includes('super_admin')) throw forbidden('Só o super-administrador altera os pagamentos.');
+  const b = need<{enabled: boolean; version: number; token?: string; webhook?: string}>(await c.req.json(), {
+    enabled: v.bool(), version: v.int(1, 2147483646), token: v.optStr(4096), webhook: v.optStr(4096),
+  });
+  const cfg = await paySuiteConfig(c.env);
+  const stale = () => conflict('versao_alterada', 'A configuração da PaySuite mudou. Volte a abrir este separador.');
+  if (cfg.row.version !== b.version) throw stale();
+  const token = b.token?.trim();
+  const webhook = b.webhook?.trim();
+  if (token && !/^[!-~]+$/.test(token)) throw bad('token', 'Copie apenas o token da API, sem espaços ou quebras de linha.');
+  if (!token && !webhook && b.enabled === cfg.enabled) return c.json(paySuiteAdminStatus(cfg));
+  if (b.enabled && (!(token || cfg.token) || !(webhook || cfg.webhook))) {
+    throw bad('faltam_chaves', 'Introduza o token da API e o segredo do webhook para ligar a PaySuite.');
+  }
+  const [tokenBox, webhookBox] = await Promise.all([
+    token ? sealPaySuite(c.env, 'api_token', token) : cfg.row.api_token,
+    webhook ? sealPaySuite(c.env, 'webhook_secret', webhook) : cfg.row.webhook_secret,
+  ]);
+  const version = b.version + 1;
+  const insert = c.env.DB.prepare(`INSERT INTO paysuite_config (version,enabled,api_token,webhook_secret)
+    VALUES (?,?,?,?) ON CONFLICT DO NOTHING`).bind(version, b.enabled, tokenBox, webhookBox);
+  const saved = await guardedBatch(c.env.DB, insert, [
+    auditStmt(c.env.DB, who(u), 'paysuite.update', 'paysuite_config', String(version), 'Pagamento automático',
+      {enabled: cfg.enabled}, {enabled: b.enabled, token_changed: Boolean(token), webhook_changed: Boolean(webhook)}),
+  ]);
+  if (!saved) throw stale();
+  return c.json(paySuiteAdminStatus(await paySuiteConfig(c.env, version)));
 });
 
 r.get('/commission', async (c) => {

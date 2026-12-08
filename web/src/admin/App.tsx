@@ -12,7 +12,7 @@ const BASE = '/admin';
 const MENU: [string, IconName, string][] = [
   ['', 'dashboard', 'Dashboard'], ['clientes', 'users', 'Clientes'], ['estafetas', 'scooter', 'Estafetas'], ['encomendas', 'box', 'Encomendas'],
   ['subscricoes', 'shield', 'Subscrições'], ['pagamentos', 'card', 'Pagamentos'], ['tarifas', 'tag', 'Tarifas'], ['comissao', 'chart', 'Comissão da LevaGo'], ['zonas', 'map', 'Zonas e cobertura'], ['bairros', 'pin', 'Bairros'],
-  ['seguranca', 'shield', 'Segurança e ocorrências'], ['suporte', 'chat', 'Apoio'], ['relatorios', 'chart', 'Relatórios'], ['definicoes', 'gear', 'Configurações'],
+  ['seguranca', 'shield', 'Segurança e ocorrências'], ['suporte', 'chat', 'Apoio'], ['relatorios', 'chart', 'Relatórios'], ['definicoes', 'gear', 'Definições'],
 ];
 
 // No telemóvel, estas secções ficam na barra de baixo; as outras estão no menu.

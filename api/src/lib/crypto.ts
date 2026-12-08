@@ -1,12 +1,12 @@
 const enc = new TextEncoder();
 
-const toB64 = (buf: ArrayBuffer | Uint8Array) => {
+export const toB64 = (buf: ArrayBuffer | Uint8Array) => {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
   let s = '';
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s);
 };
-const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+export const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 // No plano gratuito da Cloudflare cada pedido tem cerca de 10 ms de CPU. Com 100 000 iterações só o
 // cálculo da palavra-passe passava esse limite e o Entrar falhava com erro 1102 (página de erro em vez de JSON).

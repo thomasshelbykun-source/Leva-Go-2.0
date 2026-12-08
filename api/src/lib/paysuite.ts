@@ -1,21 +1,19 @@
 import { ApiError, bad, conflict, one, run, type Env } from './core.js';
 
+import { paySuiteConfig, PAYSUITE_WEBHOOK } from './paysuite-config.js';
+
 const api = 'https://paysuite.tech/api/v1/payments';
 const site = 'https://levago.pages.dev';
-
-export function paysuiteReady(env: Env) {
-  return Boolean(env.PAYSUITE_API_TOKEN && env.PAYSUITE_WEBHOOK_SECRET);
-}
 
 export function paymentReference(id: string) {
   return 'LG' + id.replaceAll('-', '');
 }
 
-async function request(env: Env, path: string, body?: Record<string, string>) {
-  if (!paysuiteReady(env)) throw new ApiError(503, 'paysuite_indisponivel', 'A PaySuite ainda não está disponível.');
+async function request(token: string, path: string, body?: Record<string, string>) {
+  if (!token) throw new ApiError(503, 'paysuite_indisponivel', 'A PaySuite ainda não está disponível.');
   return fetch(api + path, {
     method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(12000),
-    headers: { Authorization: `Bearer ${env.PAYSUITE_API_TOKEN}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
     ...(body ? {body:JSON.stringify(body)} : {}),
   }).catch(() => {
     throw new ApiError(503, 'paysuite_ligacao', 'Aguarda a confirmação da PaySuite. Consulta o estado do pagamento antes de repetir.');
@@ -26,12 +24,12 @@ interface Checkout {
   id: string; amount_cents: number; order_id: string | null; subscription_id: string | null;
 }
 
-export async function createCheckout(env: Env, intent: Checkout) {
+export async function createCheckout(env: Env, intent: Checkout, token: string) {
   const back = intent.order_id ? '/cliente/pagar/'+intent.order_id : '/cliente/pagar-plano/'+intent.subscription_id;
-  const res = await request(env, '', {
+  const res = await request(token, '', {
     amount:(intent.amount_cents / 100).toFixed(2), reference:paymentReference(intent.id),
     description:intent.order_id ? 'Entrega LevaGo' : 'Pacote LevaGo',
-    webhook_url:site+'/v1/payments/webhook/paysuite', return_url:site+back,
+    webhook_url:PAYSUITE_WEBHOOK, return_url:site+back,
   });
   if (!res.ok) {
     if (res.status === 422 || res.status === 401 || res.status === 403) {
@@ -48,11 +46,17 @@ export async function createCheckout(env: Env, intent: Checkout) {
 
 export async function verifiedEvent(env: Env, providerId: string, reference: string, allowPending = false) {
   if (!/^LG[a-f0-9]{32}$/.test(reference)) throw bad('referencia', 'Referência inválida.');
-  const intent = await one<{id:string; amount_cents:number; provider_ref:string|null}>(env.DB,
-    "SELECT id,amount_cents,provider_ref FROM payment_intents WHERE provider='paysuite' AND replace(id,'-','')=?", reference.slice(2));
+  const intent = await one<{id:string; amount_cents:number; provider_ref:string|null; paysuite_version:number|null}>(env.DB,
+    "SELECT id,amount_cents,provider_ref,paysuite_version FROM payment_intents WHERE provider='paysuite' AND replace(id,'-','')=?", reference.slice(2));
   if (!intent || (intent.provider_ref && intent.provider_ref !== providerId)) throw conflict('referencia','Pagamento desconhecido.');
-  const res = await request(env, '/'+encodeURIComponent(providerId));
-  if (!res.ok) throw new ApiError(503,'paysuite_consulta','Confirmação da PaySuite em curso.');
+  const original = await paySuiteConfig(env, intent.paysuite_version ?? 1);
+  const path = '/' + encodeURIComponent(providerId);
+  let res = original.token ? await request(original.token, path) : null;
+  if (!res || [401, 403, 404].includes(res.status)) {
+    const current = await paySuiteConfig(env);
+    if (current.token && current.token !== original.token) res = await request(current.token, path);
+  }
+  if (!res?.ok) throw new ApiError(503,'paysuite_consulta','Confirmação da PaySuite em curso.');
   const {data} = await res.json() as {data?:{id:string; reference:string; amount:number|string; currency?:string; status:string}};
   if (!data || data.id !== providerId || data.reference !== reference || (data.currency && data.currency !== 'MZN') ||
       !/^\d+(\.\d{1,2})?$/.test(String(data.amount)) || Math.round(Number(data.amount)*100) !== intent.amount_cents) {
