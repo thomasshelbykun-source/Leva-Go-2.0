@@ -149,7 +149,7 @@ r.get('/couriers/:userId', async (c) => {
     user,
     profile: await one(c.env.DB, 'SELECT * FROM courier_profiles WHERE user_id = ?', id),
     applications: await all(c.env.DB, 'SELECT * FROM courier_applications WHERE user_id = ? ORDER BY created_at DESC', id),
-    vehicles: await all(c.env.DB, 'SELECT * FROM vehicles WHERE courier_id = ? ORDER BY created_at', id),
+    vehicles: await all(c.env.DB, 'SELECT v.*, to_json(courier_missing_documents(courier_id, id, kind)) AS missing_docs FROM vehicles v WHERE courier_id = ? ORDER BY created_at', id),
     documents: await all(c.env.DB, 'SELECT id, kind, status, vehicle_id, content_type, created_at FROM courier_documents WHERE courier_id = ? ORDER BY created_at', id),
     orders: await all(c.env.DB, 'SELECT id, code, status, updated_at FROM orders WHERE assigned_courier_id = ? ORDER BY updated_at DESC LIMIT 30', id),
     disputes: await all(c.env.DB, 'SELECT d.*, l.amount_cents FROM earning_disputes d JOIN earnings_ledger l ON l.id = d.ledger_id WHERE d.courier_id = ? ORDER BY d.created_at DESC', id),
@@ -170,6 +170,9 @@ r.get('/documents/:id/file', async (c) => {
 r.post('/documents/:id/review', async (c) => {
   const u = admin(c);
   const b = need<{ status: 'approved' | 'rejected'; reason: string }>(await c.req.json(), { status: v.oneOf('approved', 'rejected'), ...reasonRule });
+  const doc = await one<{ courier_id: string }>(c.env.DB, 'SELECT courier_id FROM courier_documents WHERE id = ?', c.req.param('id'));
+  if (!doc) throw notFound();
+  if (doc.courier_id === u.id) throw forbidden('Não pode rever os seus próprios documentos.');
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE courier_documents SET status = ? WHERE id = ?').bind(b.status, c.req.param('id')),
     auditStmt(c.env.DB, who(u), `document.${b.status}`, 'courier_document', c.req.param('id'), b.reason),

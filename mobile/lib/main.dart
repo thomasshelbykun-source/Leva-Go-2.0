@@ -123,6 +123,7 @@ class _SiteScreenState extends State<SiteScreen> {
 
   Future<void> _start() async {
     // «LevaGoApp» no user agent: o site sabe que está na app, mesmo sem o parâmetro.
+    await _web.enableZoom(false);
     final ua = await _web.getUserAgent();
     await _web.setUserAgent('${ua ?? ''} LevaGoApp/2.0'.trim());
     // Limpa ficheiros antigos guardados pela WebView: cada abertura usa a versão publicada do site.

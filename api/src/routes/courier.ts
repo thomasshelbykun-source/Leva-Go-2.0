@@ -15,8 +15,8 @@ async function courierState(db: Db, userId: string) {
   const profile = await one<{ status: string; link_type: string; is_online: number; rating_avg: number | null; rating_count: number; zone_id: string | null }>(
     db, 'SELECT * FROM courier_profiles WHERE user_id = ?', userId,
   );
-  const application = await one<{ id: string; status: string; review_note: string | null; created_at: string }>(
-    db, 'SELECT id, status, review_note, created_at FROM courier_applications WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', userId,
+  const application = await one<{ id: string; vehicle_id: string | null; status: string; review_note: string | null; created_at: string }>(
+    db, 'SELECT id, vehicle_id, status, review_note, created_at FROM courier_applications WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', userId,
   );
   const vehicles = await all<{ id: string; kind: string; plate: string | null; capacity_kg: number; status: string; ownership: string; review_note: string | null }>(
     db, 'SELECT id, kind, plate, capacity_kg, status, ownership, review_note FROM vehicles WHERE courier_id = ? ORDER BY created_at', userId,
@@ -53,12 +53,12 @@ r.post('/apply', async (c) => {
   const appId = uuid();
   const vehicleId = uuid();
   await c.env.DB.batch([
-    c.env.DB.prepare('INSERT INTO courier_applications (id, user_id, link_type) VALUES (?,?,?)').bind(appId, u.id, b.link_type),
     c.env.DB.prepare(
       `INSERT INTO courier_profiles (user_id, link_type, status) VALUES (?,?, 'pending')
        ON CONFLICT(user_id) DO UPDATE SET link_type = excluded.link_type, updated_at = excluded.updated_at`,
     ).bind(u.id, b.link_type),
     c.env.DB.prepare('INSERT INTO vehicles (id, courier_id, kind, plate, ownership, capacity_kg) VALUES (?,?,?,?,?,?)').bind(vehicleId, u.id, b.vehicle_kind, b.plate ?? null, b.ownership, b.capacity_kg),
+    c.env.DB.prepare('INSERT INTO courier_applications (id, user_id, link_type, vehicle_id) VALUES (?,?,?,?)').bind(appId, u.id, b.link_type, vehicleId),
   ]);
   return c.json({ application_id: appId, vehicle_id: vehicleId, status: 'pending' }, 201);
 });
@@ -74,6 +74,7 @@ r.post('/documents', async (c) => {
   if (!file || typeof file.stream !== 'function') throw bad('ficheiro', 'Escolha um ficheiro.');
   if (!ALLOWED_UPLOADS.includes(file.type)) throw bad('ficheiro', 'Use JPG, PNG, WEBP ou PDF.');
   if (file.size > MAX_UPLOAD_BYTES) throw bad('ficheiro', 'O ficheiro tem mais de 4 MB.');
+  if (kind === 'livrete' && !vehicleId) throw bad('veiculo', 'Seleccione a motorizada deste livrete.');
   if (vehicleId && !(await one(c.env.DB, 'SELECT 1 FROM vehicles WHERE id = ? AND courier_id = ?', vehicleId, u.id))) throw notFound('Veículo não encontrado.');
   const id = uuid();
   const key = `couriers/${u.id}/docs/${id}`;
