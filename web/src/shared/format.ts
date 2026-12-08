@@ -92,3 +92,5 @@ export function isMzPhone(raw: string): boolean {
   else if (d.startsWith('258') && d.length === 12) d = d.slice(3);
   return /^8[2-7]\d{7}$/.test(d);
 }
+
+export const DOCS: Record<string, string> = { bi: 'Bilhete de identidade', carta_conducao: 'Carta de condução', livrete: 'Livrete', seguro: 'Seguro', foto: 'Fotografia', outro: 'Outro' };

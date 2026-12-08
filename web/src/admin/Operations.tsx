@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { CATEGORIES, dateTime, lbl, km, mt, PAY_METHOD, SERVICE, STATUS_LABEL, todayMaputo } from '../shared/format';
+import { CATEGORIES, DOCS, dateTime, lbl, km, mt, PAY_METHOD, SERVICE, STATUS_LABEL, todayMaputo } from '../shared/format';
 import { MapView } from '../shared/map';
 import { useSession } from '../shared/session';
 import { Badge, Button, Card, Confirm, ErrorBox, Field, KV, Loaded, Notice, Page, StatusBadge, Timeline, useLoad } from '../shared/ui';
@@ -193,6 +193,8 @@ export function CourierDetail() {
       <Loaded q={q}>
         {(d) => {
           const pendingApp = d.applications.find((a: any) => a.status === 'pending');
+          const appVehicle = d.vehicles.find((v: any) => v.id === pendingApp?.vehicle_id);
+          const canApprove = appVehicle?.status === 'approved' && appVehicle.missing_docs?.length === 0;
           return (
             <div className="stack">
               <Notice>O acesso a estes dados e aos documentos fica registado na auditoria.</Notice>
@@ -210,10 +212,37 @@ export function CourierDetail() {
                   <Button kind="secondary" onClick={() => setDlg({ title: 'Registar liquidação do saldo pendente', path: '/admin/payouts', body: { courier_id: id } })}>Registar liquidação</Button>
                 </div>
               </Card>
+              <Card>
+                <h3>Documentos</h3>
+                <Table
+                  head={['Documento', 'Veículo', 'Estado', 'Enviado', '']}
+                  rows={d.documents.map((doc: any) => [
+                    DOCS[doc.kind], doc.vehicle_id ? d.vehicles.find((v: any) => v.id === doc.vehicle_id)?.plate || 'Veículo sem matrícula' : '—', lbl(doc.status), dateTime(doc.created_at),
+                    <span className="row-end">
+                      <button className="link" onClick={() => download(api, `/admin/documents/${doc.id}/file`)}>Ver</button>
+                      <button className="link" onClick={() => setDlg({ title: 'Aprovar documento', path: `/admin/documents/${doc.id}/review`, body: { status: 'approved' } })}>Aprovar</button>
+                      <button className="link danger" onClick={() => setDlg({ title: 'Rejeitar documento', path: `/admin/documents/${doc.id}/review`, body: { status: 'rejected' }, danger: true })}>Rejeitar</button>
+                    </span>,
+                  ])}
+                />
+              </Card>
+              <Card>
+                <h3>Veículos</h3>
+                <Table
+                  head={['Tipo', 'Matrícula', 'Capacidade', 'Propriedade', 'Estado', 'Documentos por aprovar', '']}
+                  rows={d.vehicles.map((v: any) => [
+                    lbl(v.kind), v.plate ?? '—', `${v.capacity_kg} kg`, lbl(v.ownership), lbl(v.status), v.missing_docs.map((k: string) => DOCS[k]).join(', ') || 'Todos aprovados',
+                    <span className="row-end">
+                      <button className="link" disabled={v.missing_docs.length > 0} onClick={() => { setNum(String(v.capacity_kg)); setDlg({ title: 'Aprovar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'approved' }, extra: 'capacity' }); }}>Aprovar</button>
+                      <button className="link danger" onClick={() => setDlg({ title: 'Rejeitar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'rejected' }, danger: true })}>Rejeitar</button>
+                    </span>,
+                  ])}
+                />
+              </Card>
               {pendingApp && (
                 <Card className="stack">
                   <h3>Candidatura pendente</h3>
-                  <p className="small">Verifique os documentos e o veículo antes de aprovar. Quem se candidata não pode aprovar a própria candidatura.</p>
+                  <p className="small">{canApprove ? 'Documentos e veículo aprovados. Pode decidir a candidatura.' : 'A aprovação fica disponível depois de aprovar os documentos obrigatórios e o veículo desta candidatura.'}</p>
                   <Field label="Zona de trabalho (opcional)">
                     <select value={zone} onChange={(e) => setZone(e.target.value)}>
                       <option value="">—</option>
@@ -226,37 +255,10 @@ export function CourierDetail() {
                   </Field>
                   <div className="row-end">
                     <Button kind="danger" onClick={() => setDlg({ title: 'Rejeitar candidatura', path: `/admin/applications/${pendingApp.id}/review`, body: { decision: 'rejected' }, danger: true })}>Rejeitar</Button>
-                    <Button onClick={() => setDlg({ title: 'Aprovar candidatura', path: `/admin/applications/${pendingApp.id}/review`, body: { decision: 'approved', zone_id: zone || undefined } })}>Aprovar</Button>
+                    <Button disabled={!canApprove} onClick={() => setDlg({ title: 'Aprovar candidatura', path: `/admin/applications/${pendingApp.id}/review`, body: { decision: 'approved', zone_id: zone || undefined } })}>Aprovar</Button>
                   </div>
                 </Card>
               )}
-              <Card>
-                <h3>Documentos</h3>
-                <Table
-                  head={['Tipo', 'Estado', 'Enviado', '']}
-                  rows={d.documents.map((doc: any) => [
-                    lbl(doc.kind), lbl(doc.status), dateTime(doc.created_at),
-                    <span className="row-end">
-                      <button className="link" onClick={() => download(api, `/admin/documents/${doc.id}/file`)}>Ver</button>
-                      <button className="link" onClick={() => setDlg({ title: 'Aprovar documento', path: `/admin/documents/${doc.id}/review`, body: { status: 'approved' } })}>Aprovar</button>
-                      <button className="link danger" onClick={() => setDlg({ title: 'Rejeitar documento', path: `/admin/documents/${doc.id}/review`, body: { status: 'rejected' }, danger: true })}>Rejeitar</button>
-                    </span>,
-                  ])}
-                />
-              </Card>
-              <Card>
-                <h3>Veículos</h3>
-                <Table
-                  head={['Tipo', 'Matrícula', 'Capacidade', 'Propriedade', 'Estado', '']}
-                  rows={d.vehicles.map((v: any) => [
-                    lbl(v.kind), v.plate ?? '—', `${v.capacity_kg} kg`, lbl(v.ownership), lbl(v.status),
-                    <span className="row-end">
-                      <button className="link" onClick={() => { setNum(String(v.capacity_kg)); setDlg({ title: 'Aprovar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'approved' }, extra: 'capacity' }); }}>Aprovar</button>
-                      <button className="link danger" onClick={() => setDlg({ title: 'Rejeitar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'rejected' }, danger: true })}>Rejeitar</button>
-                    </span>,
-                  ])}
-                />
-              </Card>
               <Card>
                 <h3>Contestações de ganhos</h3>
                 <Table

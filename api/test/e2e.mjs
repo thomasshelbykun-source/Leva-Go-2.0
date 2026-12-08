@@ -173,11 +173,43 @@ async function main() {
     }
     ok((await api('POST', '/courier/availability', { token: c1.token, body: { online: true } })).status === 403, 'candidato pendente não fica online');
     for (const c of [c1, c2]) {
-      await api('POST', `/admin/applications/${c.app.application_id}/review`, { token: adminToken, body: { decision: 'approved', reason: 'Documentos verificados' } });
-      await api('POST', `/admin/vehicles/${c.app.vehicle_id}/review`, { token: adminToken, body: { status: 'approved', reason: 'Vistoria feita' } });
+      const reviewApp = () => api('POST', `/admin/applications/${c.app.application_id}/review`, { token: adminToken, body: { decision: 'approved', reason: 'Documentos verificados' } });
+      const reviewVehicle = () => api('POST', `/admin/vehicles/${c.app.vehicle_id}/review`, { token: adminToken, body: { status: 'approved', reason: 'Vistoria feita' } });
+      const required = ['bi', 'foto', 'carta_conducao', 'livrete'];
+      ok((await reviewVehicle()).status === 409, 'veículo sem documentos aprovados fica pendente');
+      for (const kind of required) {
+        const form = new FormData();
+        form.set('kind', kind);
+        form.set('file', new Blob([PNG], { type: 'image/png' }), 'teste.png');
+        if (kind === 'livrete') form.set('vehicle_id', c.app.vehicle_id);
+        const doc = await api('POST', '/courier/documents', { token: c.token, form });
+        ok(doc.status === 201, `candidato envia ${kind}`);
+        if (kind === 'livrete') ok((await reviewVehicle()).status === 409, 'livrete por conferir bloqueia a motorizada');
+        ok((await api('POST', `/admin/documents/${doc.data.id}/review`, { token: adminToken, body: { status: 'approved', reason: 'Conferido no teste' } })).status === 200, `admin aprova ${kind}`);
+      }
+      ok((await reviewApp()).status === 409, 'candidatura aguarda vistoria do seu veículo');
+      ok((await reviewVehicle()).status === 200, 'veículo aprovado após os documentos');
+      ok((await reviewApp()).status === 200, 'candidatura aprovada após vistoria');
       c.token = await login(c === c1 ? '845000001' : '845000002', 'estafeta');
       ok((await api('POST', '/courier/availability', { token: c.token, body: { online: true } })).status === 200, `${c.user.name} aprovado e online`);
     }
+    const bike = await register('Candidata Bicicleta', '845000003', 'estafeta');
+    const applyBike = await api('POST', '/courier/apply', { token: bike.token, body: { link_type: 'independente', vehicle_kind: 'bicicleta', ownership: 'particular', capacity_kg: 5, consent: true } });
+    const bikeView = () => api('GET', `/admin/couriers/${bike.user.id}`, { token: adminToken });
+    ok((await bikeView()).data.vehicles[0].missing_docs.join(',') === 'bi,foto', 'bicicleta só exige BI e fotografia');
+    for (const kind of ['bi', 'foto']) {
+      const form = new FormData();
+      form.set('kind', kind);
+      form.set('file', new Blob([PNG], { type: 'image/png' }), 'teste.png');
+      const doc = await api('POST', '/courier/documents', { token: bike.token, form });
+      await api('POST', `/admin/documents/${doc.data.id}/review`, { token: adminToken, body: { status: 'approved', reason: 'Conferido no teste' } });
+    }
+    ok((await api('POST', `/admin/vehicles/${applyBike.data.vehicle_id}/review`, { token: adminToken, body: { status: 'approved', reason: 'Vistoria feita' } })).status === 200, 'bicicleta aprovada com BI e fotografia');
+    await api('POST', `/admin/applications/${applyBike.data.application_id}/review`, { token: adminToken, body: { decision: 'rejected', reason: 'Nova candidatura necessária' } });
+    const retry = await api('POST', '/courier/apply', { token: bike.token, body: { link_type: 'independente', vehicle_kind: 'motorizada', plate: 'TESTE-2', ownership: 'particular', capacity_kg: 10, consent: true } });
+    ok((await api('GET', '/courier/me', { token: bike.token })).data.application.vehicle_id === retry.data.vehicle_id, 'nova candidatura indica o seu próprio veículo');
+    ok((await api('POST', `/admin/applications/${retry.data.application_id}/review`, { token: adminToken, body: { decision: 'approved', reason: 'Tentar usar a bicicleta anterior' } })).status === 409, 'a bicicleta aprovada anteriormente não libera a candidatura da motorizada');
+
     const avail = await api('GET', '/courier/orders/available', { token: c1.token });
     const offer = avail.data.items.find((x) => x.id === orderId);
     ok(!!offer && offer.dropoff_area && !offer.recipient, 'pedido disponível mostra só zona aproximada do destino');

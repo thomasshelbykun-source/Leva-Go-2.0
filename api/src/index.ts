@@ -95,6 +95,14 @@ app.use('*', async (c, next) => {
 app.onError((err, c) => {
   if (err instanceof ApiError) return c.json({ error: err.code, message: err.message, details: err.details ?? null }, err.status as 400);
   const pgError = err as { code?: string; constraint?: string };
+  if (pgError.code === 'P0001') {
+    const reviewErrors: Record<string, string> = {
+      courier_documents_pending: 'Aprove primeiro os documentos obrigatórios deste estafeta e veículo.',
+      courier_vehicle_pending: 'Aprove primeiro o veículo indicado na candidatura.',
+      courier_application_reviewed: 'Esta candidatura já foi revista.',
+    };
+    if (reviewErrors[err.message]) return c.json({ error: err.message, message: reviewErrors[err.message] }, 409);
+  }
   if (pgError.code === 'P0001' && err.message.includes('refund_exceeds_paid_amount')) {
     return c.json({error: 'valor', message: 'O valor disponível para reembolso mudou. Actualiza o pagamento.'}, 409);
   }
@@ -121,7 +129,7 @@ app.get('/v1/config', async (c) => {
   return c.json({
     ...envFlags(c.env),
     ...settings,
-    api_revision: 7,
+    api_revision: 8,
     hours,
     open_now: now.ok,
     zones: zones.map((z) => ({ ...z, polygon: parseJson(z.polygon, []) })),
