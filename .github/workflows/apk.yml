@@ -41,7 +41,36 @@ jobs:
           dart run flutter_native_splash:create
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
-      - name: Construir APK
+      - name: Compilar o APK de produção
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tool/unsigned_release.py
+          flutter build apk --release --build-number="$GITHUB_RUN_NUMBER" --build-name="2.0.$GITHUB_RUN_NUMBER"
+          source_apk=build/app/outputs/flutter-apk/app-release.apk
+          if [[ ! -f "$source_apk" ]]; then
+            source_apk=build/app/outputs/apk/release/app-release-unsigned.apk
+          fi
+          sdk_tools=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          apk="build/LevaGo-2.0.$GITHUB_RUN_NUMBER-por-assinar.apk"
+          "$sdk_tools/zipalign" -P 16 -f 4 "$source_apk" "$apk"
+          unzip -tq "$apk"
+          "$sdk_tools/zipalign" -P 16 -c 4 "$apk"
+          "$sdk_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/levago-manifest.txt"
+          grep -F "package: name='mz.levago.levago' versionCode='$GITHUB_RUN_NUMBER' versionName='2.0.$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/levago-manifest.txt"
+          if "$sdk_tools/apksigner" verify "$apk" 2>"$RUNNER_TEMP/verificacao-unsigned.txt"; then
+            echo "::error::O APK destinado a assinatura já está assinado."
+            exit 1
+          fi
+          sha256sum "$apk" >> "$GITHUB_STEP_SUMMARY"
+      - name: Guardar o APK de produção para assinatura
+        if: inputs.validar_apenas != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: LevaGo-2.0.${{ github.run_number }}-por-assinar
+          path: mobile/build/LevaGo-2.0.${{ github.run_number }}-por-assinar.apk
+          if-no-files-found: error
+      - name: Assinar o APK compilado
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -69,10 +98,10 @@ jobs:
             fi
             printf '%s' "$KEYSTORE_B64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
           fi
-          python3 tool/sign_release.py
-          flutter build apk --release --build-number="$GITHUB_RUN_NUMBER" --build-name="2.0.$GITHUB_RUN_NUMBER"
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           apk=build/app/outputs/flutter-apk/app-release.apk
+          mkdir -p "$(dirname "$apk")"
+          "$signer" sign --ks "$ANDROID_KEYSTORE_PATH" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$apk" "build/LevaGo-2.0.$GITHUB_RUN_NUMBER-por-assinar.apk"
           "$signer" verify --verbose --print-certs "$apk"
           "$signer" verify --print-certs-pem "$apk" > "$RUNNER_TEMP/levago-certificates.txt"
           openssl x509 -in "$RUNNER_TEMP/levago-certificates.txt" -outform DER -out "$RUNNER_TEMP/levago-signer.der"
