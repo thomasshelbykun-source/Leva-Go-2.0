@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 apk=${1:?Indique o APK}
-package=mz.levago.levago
+package=${2:-mz.levago.levago}
 adb install -r "$apk"
 component=$(adb shell cmd package resolve-activity --brief "$package" | tr -d '\r' | tail -1)
 [[ "$component" == "$package/"* ]]

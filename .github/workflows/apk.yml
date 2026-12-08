@@ -31,8 +31,12 @@ jobs:
           channel: stable
           cache: true
       - name: Gerar projeto Android
-        run: flutter create --org mz.levago --project-name levago --platforms android .
+        env:
+          ORG: ${{ inputs.validar_apenas && 'mz.levago.validacao' || 'mz.levago' }}
+        run: flutter create --org "$ORG" --project-name levago --platforms android .
       - name: Nome, permissões e endereço
+        env:
+          VALIDAR_APENAS: ${{ inputs.validar_apenas }}
         run: python3 tool/patch_android.py
       - run: flutter pub get
       - name: Ícone e ecrã de abertura
@@ -55,7 +59,7 @@ jobs:
           umask 077
           export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/levago-release.jks"
           trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
-          if [[ "$VALIDAR_APENAS" == "true" && -z "$KEYSTORE_B64" ]]; then
+          if [[ "$VALIDAR_APENAS" == "true" ]]; then
             export ANDROID_KEY_ALIAS=teste
             ANDROID_KEYSTORE_PASSWORD=$(openssl rand -hex 24)
             export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
@@ -96,7 +100,16 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          script: bash mobile/tool/test_apk.sh mobile/build/app/outputs/flutter-apk/app-release.apk
+          script: bash mobile/tool/test_apk.sh mobile/build/app/outputs/flutter-apk/app-release.apk ${{ inputs.validar_apenas && 'mz.levago.validacao.levago' || 'mz.levago.levago' }}
+      - name: Preparar APK de validação para download
+        if: inputs.validar_apenas == true
+        run: cp build/app/outputs/flutter-apk/app-release.apk "build/LevaGo-Validacao-2.0.$GITHUB_RUN_NUMBER.apk"
+      - uses: actions/upload-artifact@v4
+        if: inputs.validar_apenas == true
+        with:
+          name: LevaGo-Validacao-2.0.${{ github.run_number }}
+          path: mobile/build/LevaGo-Validacao-2.0.${{ github.run_number }}.apk
+          if-no-files-found: error
       - name: Renomear
         if: inputs.validar_apenas != true
         run: |
