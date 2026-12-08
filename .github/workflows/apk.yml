@@ -1,18 +1,10 @@
 name: APK Android
 
 on:
-  push:
-    branches: [main]
-    paths: ['mobile/**', '.github/workflows/apk.yml']
   workflow_dispatch:
-    inputs:
-      validar_apenas:
-        description: 'Testar o APK num emulador sem publicar uma versão.'
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   apk:
@@ -41,117 +33,31 @@ jobs:
           dart run flutter_native_splash:create
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
-      - name: Construir APK
+      - name: Compilar o APK de produção
         shell: bash
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          SIGNER_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
-          VALIDAR_APENAS: ${{ inputs.validar_apenas }}
         run: |
           set -euo pipefail
-          umask 077
-          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/levago-release.jks"
-          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
-          if [[ "$VALIDAR_APENAS" == "true" && -z "$KEYSTORE_B64" ]]; then
-            export ANDROID_KEY_ALIAS=teste
-            ANDROID_KEYSTORE_PASSWORD=$(openssl rand -hex 24)
-            export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-            keytool -genkeypair -keystore "$ANDROID_KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD -alias "$ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 2 -dname "CN=LevaGo Teste"
-            SIGNER_SHA256=$(keytool -exportcert -keystore "$ANDROID_KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
-            echo 'Emulador com certificado temporário de teste.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            if [[ -z "$KEYSTORE_B64" || -z "$SIGNER_SHA256" ]]; then
-              echo "::error::Configura ANDROID_KEYSTORE_BASE64 e ANDROID_CERT_SHA256 para assinar a distribuição."
-              exit 1
-            fi
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
-          fi
-          python3 tool/sign_release.py
+          python3 tool/unsigned_release.py
           flutter build apk --release --build-number="$GITHUB_RUN_NUMBER" --build-name="2.0.$GITHUB_RUN_NUMBER"
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          apk=build/app/outputs/flutter-apk/app-release.apk
-          "$signer" verify --verbose --print-certs "$apk"
-          "$signer" verify --print-certs-pem "$apk" > "$RUNNER_TEMP/levago-certificates.txt"
-          openssl x509 -in "$RUNNER_TEMP/levago-certificates.txt" -outform DER -out "$RUNNER_TEMP/levago-signer.der"
-          actual=$(sha256sum "$RUNNER_TEMP/levago-signer.der" | cut -d' ' -f1)
-          expected=$(tr -d '[:space:]:' <<< "$SIGNER_SHA256" | tr '[:upper:]' '[:lower:]')
-          if [[ "$actual" != "$expected" ]]; then
-            echo "::error::A impressão digital do APK difere do certificado configurado."
+          source_apk=build/app/outputs/flutter-apk/app-release.apk
+          if [[ ! -f "$source_apk" ]]; then
+            source_apk=build/app/outputs/apk/release/app-release-unsigned.apk
+          fi
+          sdk_tools=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          apk="build/LevaGo-2.0.$GITHUB_RUN_NUMBER-por-assinar.apk"
+          "$sdk_tools/zipalign" -P 16 -f 4 "$source_apk" "$apk"
+          unzip -tq "$apk"
+          "$sdk_tools/zipalign" -P 16 -c 4 "$apk"
+          "$sdk_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/levago-manifest.txt"
+          grep -F "package: name='mz.levago.levago' versionCode='$GITHUB_RUN_NUMBER' versionName='2.0.$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/levago-manifest.txt"
+          if "$sdk_tools/apksigner" verify "$apk" 2>"$RUNNER_TEMP/verificacao-unsigned.txt"; then
+            echo "::error::O APK destinado a assinatura já está assinado."
             exit 1
           fi
-          if openssl x509 -in "$RUNNER_TEMP/levago-certificates.txt" -noout -subject | grep -qi 'Android Debug'; then
-            echo "::error::O APK tem um certificado de depuração."
-            exit 1
-          fi
-      - name: Activar aceleração do emulador
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Instalar e abrir o APK assinado
-        uses: reactivecircus/android-emulator-runner@v2
+          sha256sum "$apk" >> "$GITHUB_STEP_SUMMARY"
+      - name: Guardar o APK de produção para assinatura
+        uses: actions/upload-artifact@v4
         with:
-          api-level: 35
-          arch: x86_64
-          script: bash mobile/tool/test_apk.sh mobile/build/app/outputs/flutter-apk/app-release.apk
-      - name: Renomear
-        if: inputs.validar_apenas != true
-        run: |
-          cp build/app/outputs/flutter-apk/app-release.apk build/LevaGo-2.0.${{ github.run_number }}.apk
-          mkdir -p build/latest && cp build/app/outputs/flutter-apk/app-release.apk build/latest/LevaGo.apk
-      - uses: actions/upload-artifact@v4
-        if: inputs.validar_apenas != true
-        with:
-          name: LevaGo-apk
-          path: mobile/build/LevaGo-2.0.${{ github.run_number }}.apk
-      - name: Verificar a plataforma que o APK abre
-        if: inputs.validar_apenas != true
-        run: |
-          curl --fail --silent --show-error --retry 3 https://levago.pages.dev/v1/config |
-            jq -e '.environment == "production" and .api_revision >= 6 and .payment_methods.paysuite == true and .pricing_published == true and .limits.max_road_distance_m == 25000'
-      - name: Publicar na página de versões
-        if: inputs.validar_apenas != true
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: apk-${{ github.run_number }}
-          name: LevaGo Android 2.0.${{ github.run_number }}
-          prerelease: false
-          make_latest: true
-          body: |
-            APK da LevaGo (Cliente, Estafeta e Admin).
-            Abre o site https://levago.pages.dev dentro da app.
-            Certificado de produção verificado durante a compilação.
-          files: mobile/build/LevaGo-2.0.${{ github.run_number }}.apk
-      # Endereço fixo para o botão «Baixar a app Android» do site:
-      # https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/download/apk-latest/LevaGo.apk
-      - name: Actualizar a versão fixa (apk-latest)
-        if: inputs.validar_apenas != true
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: apk-latest
-          name: LevaGo Android (última versão)
-          prerelease: false
-          make_latest: false
-          overwrite_files: true
-          body: |
-            Última versão do APK da LevaGo (2.0.${{ github.run_number }}).
-            O site levago.pages.dev aponta para este ficheiro em «Baixar a app Android».
-          files: mobile/build/latest/LevaGo.apk
-
-      - name: Mostrar o APK verificado no site
-        if: inputs.validar_apenas != true
-        env:
-          PGDATABASE: ${{ secrets.DATABASE_URL }}
-        run: |
-          test -n "$PGDATABASE"
-          psql -X --set ON_ERROR_STOP=1 --set build="$GITHUB_RUN_NUMBER" <<'SQL'
-          INSERT INTO system_settings (key,value)
-          VALUES ('app', jsonb_build_object('android_release_build', :'build'::integer)::text)
-          ON CONFLICT (key) DO UPDATE SET
-            value=(system_settings.value::jsonb || excluded.value::jsonb)::text,
-            version=system_settings.version+1, updated_at=now_iso()
-          WHERE COALESCE((system_settings.value::jsonb->>'android_release_build')::integer,0) < :'build'::integer;
-          SQL
+          name: LevaGo-2.0.${{ github.run_number }}-por-assinar
+          path: mobile/build/LevaGo-2.0.${{ github.run_number }}-por-assinar.apk
+          if-no-files-found: error
