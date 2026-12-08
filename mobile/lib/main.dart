@@ -89,7 +89,14 @@ class _SiteScreenState extends State<SiteScreen> {
             _offline = false;
           });
         },
-        onPageFinished: (_) {
+        onPageFinished: (url) async {
+          if (LevaGoApp.ownHosts.contains(Uri.tryParse(url)?.host)) {
+            await _web.runJavaScript("""
+              document.querySelector('meta[name="viewport"]')?.setAttribute('content',
+                'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');
+            """);
+          }
+          if (!mounted) return;
           _watchdog?.cancel();
           setState(() => _loading = false);
         },
