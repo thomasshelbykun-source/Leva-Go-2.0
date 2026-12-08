@@ -236,6 +236,22 @@ export async function testarEcras(ctx) {
     await screen('admin', '/admin/subscricoes', 'Planos', 'Subscrições');
     await screen('admin', '/admin/pagamentos', 'Pagamentos', 'Pagamentos');
     await screen('admin', '/admin/tarifas', 'Tarifas', 'Tarifas');
+    {
+      const { page, context } = await open('admin', '/admin/tarifas');
+      await page.getByRole('main').getByRole('link', { name: 'Comissão da LevaGo' }).click();
+      const field = page.getByLabel('Percentagem da LevaGo (%)', { exact: true });
+      await field.fill('18,75');
+      ok(await page.getByText('81,25 MT', { exact: true }).isVisible(), 'pré-visualização da repartição em meticais');
+      await page.getByRole('button', { name: 'Guardar comissão' }).click();
+      await page.getByLabel('Motivo da alteração').fill('Aprovação da comissão em teste');
+      await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+      await page.getByRole('heading', { name: /Comissão em vigor.*18,75%/ }).waitFor();
+      await page.reload();
+      ok(await field.inputValue() === '18,75', 'percentagem guardada continua visível ao reabrir');
+      await field.fill('100,01');
+      ok(await page.getByRole('button', { name: 'Guardar comissão' }).isDisabled(), 'painel bloqueia percentagens acima de 100%');
+      await context.close();
+    }
     await screen('admin', '/admin/zonas', ['Zonas e cobertura', 'Bairros'], 'Zonas e cobertura');
     await screen('admin', '/admin/seguranca', 'Segurança', 'Centro de segurança');
     await screen('admin', '/admin/suporte', 'Apoio', 'Apoio (tickets)');
