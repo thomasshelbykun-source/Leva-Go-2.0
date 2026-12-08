@@ -1,3 +1,4 @@
+import { paySuiteConfig } from '../lib/paysuite-config.js';
 import { paymentReference, verifiedEvent } from '../lib/paysuite.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
@@ -84,14 +85,30 @@ export async function applyPaymentEvent(db: Db, ev: ProviderEvent, raw: string) 
   return {status:ev.status};
 }
 
+async function validPaySuiteSignature(env: Env, raw: string, signature: string) {
+  if (!/^[a-f0-9]{64}$/.test(signature)) return false;
+  const matches = async (key: string) => Boolean(key) && timingSafeEqual(signature, await hmacSha256(key, raw));
+  const current = await paySuiteConfig(env);
+  if (await matches(current.webhook)) return true;
+  // Uma notificação já emitida pode conservar a assinatura anterior. Só se tenta
+  // a versão que abriu esta tentativa; o conteúdo só é processado depois da verificação.
+  let ref: unknown;
+  try { ref = JSON.parse(raw)?.data?.reference; } catch { return false; }
+  if (typeof ref !== 'string' || !/^LG[a-f0-9]{32}$/.test(ref)) return false;
+  const id = ref.slice(2).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  const intent = await one<{version: number}>(env.DB,
+    "SELECT COALESCE(paysuite_version, 1) AS version FROM payment_intents WHERE provider='paysuite' AND id=?", id);
+  if (!intent || intent.version === current.row.version) return false;
+  return matches((await paySuiteConfig(env, intent.version)).webhook);
+}
+
 /** Webhook do provedor. Exige assinatura HMAC no cabeçalho X-LevaGo-Signature. */
 r.post('/webhook/:provider', async (c) => {
   const provider = c.req.param('provider');
   if (provider === 'paysuite') {
     const raw = await c.req.text();
-    const secret = c.env.PAYSUITE_WEBHOOK_SECRET;
     const signature = (c.req.header('X-Signature') ?? '').toLowerCase().replace(/^sha256=/,'');
-    if (!secret || !timingSafeEqual(signature, await hmacSha256(secret,raw))) throw forbidden('Assinatura inválida.');
+    if (!(await validPaySuiteSignature(c.env, raw, signature))) throw forbidden('Assinatura inválida.');
     const message = JSON.parse(raw);
     if (!['payment.success','payment.failed'].includes(message?.event)) return c.json({ignored:true});
     const data = need<{id:string; reference:string}>(message.data ?? {}, {id:v.str(1,100),reference:v.str(1,50)});

@@ -6,7 +6,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { unlinkSync, writeFileSync } from 'node:fs';
-import { testarPaySuite } from './paysuite-flow.mjs';
+import { testarPaySuite, testarConfigPaySuite } from './paysuite-flow.mjs';
 import { testarFuncoes } from './funcoes.mjs';
 import { SCREEN_ORIGIN, testarEcras } from './ecras.mjs';
 import { startNeonShim } from './neon-http-shim.mjs';
@@ -67,7 +67,8 @@ async function main() {
   const shim = httpDriver ? await startNeonShim(dbUrl) : null;
   if (httpDriver) process.on('exit', () => shim?.close());
   const httpVars = httpDriver ? { DB_DRIVER: 'http', NEON_FETCH_ENDPOINT: 'http://127.0.0.1:8797/sql' } : {};
-  const vars = { ...httpVars, DATABASE_URL: dbUrl, ENVIRONMENT: 'test', PAYMENTS_WEBHOOK_SECRET: 'segredo-teste', CORS_ORIGINS: `http://localhost:5173,${SCREEN_ORIGIN}` };
+  const vaultVars = new URL(dbUrl).password ? {} : { PAYSUITE_VAULT_KEY: 'cofre-local-exclusivo-dos-testes' };
+  const vars = { ...httpVars, ...vaultVars, DATABASE_URL: dbUrl, ENVIRONMENT: 'test', PAYMENTS_WEBHOOK_SECRET: 'segredo-teste', CORS_ORIGINS: `http://localhost:5173,${SCREEN_ORIGIN}` };
   // E2E_RUNTIME=workers corre a API no runtime da Cloudflare (wrangler dev), como em produção.
   const workers = process.env.E2E_RUNTIME === 'workers';
   const envFile = `.e2e-${DB_NAME}.env`;
@@ -424,6 +425,7 @@ async function main() {
     const reset = await api('POST','/auth/reset/start',{body:{phone:phoneOnly.phone}});
     const resetDone = await api('POST','/auth/reset/finish',{body:{verification_id:reset.data.verification_id,code:reset.data.dev_code,password:'nova-conta123'}});
     ok(resetDone.status === 200, 'Conta sem e-mail recupera o acesso com o código SMS');
+    await testarConfigPaySuite({ok,api,adminToken,admin2Token,clientToken:cli.token,workers,adminSql,dbUrl});
     if (!workers) await testarPaySuite({ok,api,BASE,register,adminToken,admin2Token,orderBody,A,B});
     if (process.env.E2E_SCREENS !== '0') {
       console.log('Testes de ecrã (browser)');

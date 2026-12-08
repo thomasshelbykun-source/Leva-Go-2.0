@@ -44,7 +44,18 @@ Cada execução do workflow "Cloudflare" gera 2 pacotes. Abra a execução em Gi
 
 Para gerar os pacotes sem publicar: Run workflow, desmarque "Publicar já", e carregue em Run.
 
-O pacote `levago-site` inclui a interface, a API compilada em `_worker.js` e o mapa de rotas. Os pedidos a `/v1` usam o próprio domínio. No projecto Pages, configure a compatibilidade `nodejs_compat` e os secrets `DATABASE_URL`, `PAYSUITE_API_TOKEN` e `PAYSUITE_WEBHOOK_SECRET`. Para aplicar as alterações ao esquema antes de publicar, execute `npm run db:migrate -w api` com a ligação à base da LevaGo. A publicação automática já inclui esta etapa.
+O pacote `levago-site` inclui a interface, a API compilada em `_worker.js` e o mapa de rotas. Os pedidos a `/v1` usam o próprio domínio. No projecto Pages, configure a compatibilidade `nodejs_compat` e o segredo `DATABASE_URL`. A conta PaySuite configura-se na administração da LevaGo. Para aplicar as alterações ao esquema antes de publicar, execute `npm run db:migrate -w api` com a ligação à base da LevaGo. A publicação automática já inclui esta etapa.
+
+### Configurar a PaySuite
+
+1. Entre na LevaGo como super-administrador e abra **Definições → Pagamento automático → PaySuite**.
+2. Copie o **Token da API** da conta comercial da LevaGo em **Settings → API Access** na PaySuite.
+3. Crie o webhook na mesma conta para `https://levago.pages.dev/v1/payments/webhook/paysuite`. Cole o respectivo **Segredo do webhook**.
+4. Marque **Ligar PaySuite** e carregue em **Guardar PaySuite**. Também pode guardar uma chave de cada vez com o interruptor desligado. Deixar um campo vazio conserva o valor gravado.
+
+O interruptor controla novos checkouts de entregas e pacotes. As confirmações de tentativas anteriores continuam a ser processadas. A administração vê o estado de cada chave. A configuração pública indica a disponibilidade do método.
+
+As chaves introduzidas no painel ficam cifradas com AES-GCM no Neon. O servidor usa HKDF com a palavra-passe da ligação privada do Neon ou, quando definido, o segredo dedicado `PAYSUITE_VAULT_KEY`. Pages e Worker devem usar as mesmas credenciais de cofre e o mesmo `ENVIRONMENT`. Para mudar a chave do cofre ou a palavra-passe do Neon, tenha à mão as credenciais da PaySuite para as voltar a gravar. Pode definir uma chave de cofre aleatória independente e regravar ambos os campos antes de rodar a palavra-passe do Neon. As instalações que já tenham token e segredo nos bindings continuam a funcionar.
 
 ### Subir o site
 

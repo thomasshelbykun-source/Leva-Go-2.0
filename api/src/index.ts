@@ -10,7 +10,7 @@ import auth from './routes/auth.js';
 import courier from './routes/courier.js';
 import customer from './routes/customer.js';
 import payments from './routes/payments.js';
-import { paysuiteReady } from './lib/paysuite.js';
+import { paysuiteReady } from './lib/paysuite-config.js';
 import { manualMethods, PAY_DEFAULTS } from './lib/adapters.js';
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -37,6 +37,8 @@ export function loadEnv(bindings?: Vars0): Env {
     // Serviços públicos de teste; troque por servidores próprios em produção.
     ROUTING_OSRM_URL: e.ROUTING_OSRM_URL ?? 'https://router.project-osrm.org',
     GEOCODER_URL: e.GEOCODER_URL ?? 'https://nominatim.openstreetmap.org',
+    PAYSUITE_DB_PASSWORD: e.DATABASE_URL ? decodeURIComponent(new URL(e.DATABASE_URL).password) : undefined,
+    PAYSUITE_VAULT_KEY: e.PAYSUITE_VAULT_KEY,
     PAYSUITE_API_TOKEN: e.PAYSUITE_API_TOKEN,
     PAYSUITE_WEBHOOK_SECRET: e.PAYSUITE_WEBHOOK_SECRET,
     PAYMENTS_WEBHOOK_SECRET: e.PAYMENTS_WEBHOOK_SECRET,
@@ -129,7 +131,7 @@ app.get('/v1/config', async (c) => {
   return c.json({
     ...envFlags(c.env),
     ...settings,
-    api_revision: 8,
+    api_revision: 9,
     hours,
     open_now: now.ok,
     zones: zones.map((z) => ({ ...z, polygon: parseJson(z.polygon, []) })),
@@ -137,7 +139,7 @@ app.get('/v1/config', async (c) => {
     payment_methods: {
       // M-Pesa e e-Mola manuais: só aparecem quando o Admin os liga e indica o número que recebe.
       ...manualMethods(pay),
-      paysuite: paysuiteReady(c.env),
+      paysuite: await paysuiteReady(c.env),
       sandbox: pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production',
       na_entrega: pay.pay_on_delivery_enabled,
     },

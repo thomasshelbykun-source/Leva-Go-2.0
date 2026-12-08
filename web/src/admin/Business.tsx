@@ -1,5 +1,6 @@
+import { PaySuiteSettings } from './PaySuiteSettings';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { dateTime, km, lbl, PAY_METHOD, mt, SERVICE, todayMaputo, WEEKDAYS } from '../shared/format';
 import { MapView } from '../shared/map';
 import { useSession } from '../shared/session';
@@ -111,7 +112,10 @@ export function Payments() {
   const [amount, setAmount] = useState('');
   const isSuper = me?.roles.includes('super_admin');
   return (
-    <Page title="Pagamentos" wide actions={<Link className="link" to="/admin/comissao">Comissão da LevaGo</Link>}>
+    <Page title="Pagamentos" wide actions={<div className="row-end wrap">
+      <Link className="link" to="/admin/definicoes?seccao=pagamento-automatico">Configurar PaySuite</Link>
+      <Link className="link" to="/admin/comissao">Comissão da LevaGo</Link>
+    </div>}>
       <Notice>M-Pesa e e-Mola são pagamentos manuais. Confirme só depois de ver o valor e o código no extracto da conta LevaGo. Um print ou SMS enviado pelo cliente não confirma o pagamento.</Notice>
       <Loaded q={q}>
         {(d) => (
@@ -218,7 +222,10 @@ export function Pricing() {
   const [approved, setApproved] = useState(false);
   const set = (i: number, k: keyof Rule, v: string) => setRules(rules.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   return (
-    <Page title="Tarifas" wide actions={<Link className="link" to="/admin/comissao">Comissão da LevaGo</Link>}>
+    <Page title="Tarifas" wide actions={<div className="row-end wrap">
+      <Link className="link" to="/admin/definicoes?seccao=pagamento-automatico">Configurar PaySuite</Link>
+      <Link className="link" to="/admin/comissao">Comissão da LevaGo</Link>
+    </div>}>
       <Notice tone="warn">Os valores da tabela de preços ainda dependem de aprovação da direcção. Publique só valores aprovados.</Notice>
       <Card className="stack">
         <h3>Nova versão (rascunho)</h3>
@@ -592,7 +599,9 @@ const SETTING_LABELS: Record<string, string> = { custody: 'Protecção das encom
 export function Settings() {
   const { api, me } = useSession();
   const q = useLoad(() => api.get('/admin/settings'), []);
-  const [tab, setTab] = useState<'geral' | 'horario' | 'admins' | 'auditoria'>('geral');
+  const [params, setParams] = useSearchParams();
+  const section = params.get('seccao') ?? '';
+  const tab = ['pagamento-automatico', 'horario', 'admins', 'auditoria'].includes(section) ? section : 'geral';
   const [edit, setEdit] = useState<{ key: string; text: string } | null>(null);
   const [hours, setHours] = useState<{ weekday: number; opens_at: string; closes_at: string }[] | null>(null);
   const [admin, setAdmin] = useState({ phone: '', role: 'admin', grant: true });
@@ -601,10 +610,11 @@ export function Settings() {
   const isSuper = me?.roles.includes('super_admin');
   return (
     <Page title="Configurações do sistema" wide>
-      <Tabs value={tab} onChange={setTab} options={[['geral', 'Geral'], ['horario', 'Horário'], ['admins', 'Administradores'], ['auditoria', 'Auditoria']]} />
+      <Tabs value={tab} onChange={value => setParams({ seccao: value })} options={[['geral', 'Geral'], ['pagamento-automatico', 'Pagamento automático'], ['horario', 'Horário'], ['admins', 'Administradores'], ['auditoria', 'Auditoria']]} />
       <Loaded q={q}>
         {(d) => (
           <div className="stack">
+            {tab === 'pagamento-automatico' && <PaySuiteSettings />}
             {tab === 'geral' &&
               d.settings.map((s: any) => (
                 <Card key={s.key} className="stack">

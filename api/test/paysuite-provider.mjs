@@ -4,7 +4,7 @@ const payments = new Map();
 const fetchOriginal = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   if (url !== api && !String(url).startsWith(api + '/')) return fetchOriginal(url, init);
-  if (init?.headers?.Authorization !== 'Bearer token-de-teste') return new Response(null, {status:401});
+  if (init?.headers?.Authorization !== 'Bearer token-do-painel-de-teste') return new Response(null, {status:401});
   if (url === api && init.method === 'POST') {
     const b = JSON.parse(init.body);
     if (!/^LG[a-f0-9]{32}$/.test(b.reference) || !/^\d+\.\d{2}$/.test(b.amount) ||
