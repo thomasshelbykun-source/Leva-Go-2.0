@@ -14,6 +14,10 @@ on:
         description: 'Publicar já na Cloudflare? Sem marcar, só gera os pacotes para subir à mão.'
         type: boolean
         default: true
+      distribuir_zip:
+        description: 'Disponibilizar o ZIP do Pages na página de versões do GitHub.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,6 +32,9 @@ env:
 
 jobs:
   cloudflare:
+    outputs:
+      site_archive: ${{ steps.site_archive.outputs.artifact-id }}
+      site_digest: ${{ steps.site_archive.outputs.artifact-digest }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -111,6 +118,7 @@ jobs:
           cp "$RUNNER_TEMP/pages-worker/index.js" pacotes/levago-site/_worker.js
 
       - uses: actions/upload-artifact@v4
+        id: site_archive
         with:
           name: levago-site
           path: pacotes/levago-site
@@ -131,3 +139,43 @@ jobs:
               echo "Não publicado. Para subir à mão, descarregue os pacotes **levago-site** e **levago-api** em Artifacts (mais abaixo) e siga docs/CLOUDFLARE.md."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  distribuir_zip:
+    if: inputs.distribuir_zip && github.ref == 'refs/heads/main'
+    needs: cloudflare
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Conferir o ZIP gerado pelo Pages
+        id: pacote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.cloudflare.outputs.site_archive }}
+          DIGEST: ${{ needs.cloudflare.outputs.site_digest }}
+        run: |
+          set -euo pipefail
+          zip=LevaGo-Cloudflare-Pages.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$zip"
+          printf '%s  %s\n' "${DIGEST#sha256:}" "$zip" | sha256sum --check
+          unzip -tq "$zip"
+          for item in index.html _worker.js _routes.json _headers; do
+            unzip -Z1 "$zip" "$item" | grep -Fx "$item"
+          done
+          echo "tag=cloudflare-${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
+      - name: Disponibilizar o ZIP para download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pacote.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: LevaGo 2.0 · Pacote para Cloudflare Pages
+          prerelease: false
+          make_latest: false
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          files: LevaGo-Cloudflare-Pages.zip
+          body: |
+            Pacote de instalação do site LevaGo e da API em /v1 para o projecto levago no Cloudflare Pages.
+            Carregar o ZIP na área de deploy do projecto. A instalação utiliza os bindings e a compatibilidade nodejs_compat descritos em docs/CLOUDFLARE.md.
+            SHA-256 do ZIP `${{ needs.cloudflare.outputs.site_digest }}`.

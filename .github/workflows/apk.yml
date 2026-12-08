@@ -63,8 +63,10 @@ jobs:
             SIGNER_SHA256=$(keytool -exportcert -keystore "$ANDROID_KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
             echo 'Emulador com certificado temporário de teste.' >> "$GITHUB_STEP_SUMMARY"
           else
-            test -n "$KEYSTORE_B64"
-            test -n "$SIGNER_SHA256"
+            if [[ -z "$KEYSTORE_B64" || -z "$SIGNER_SHA256" ]]; then
+              echo "::error::Configura ANDROID_KEYSTORE_BASE64 e ANDROID_CERT_SHA256 para assinar a distribuição."
+              exit 1
+            fi
             printf '%s' "$KEYSTORE_B64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
           fi
           python3 tool/sign_release.py
@@ -116,7 +118,8 @@ jobs:
         with:
           tag_name: apk-${{ github.run_number }}
           name: LevaGo Android 2.0.${{ github.run_number }}
-          prerelease: true
+          prerelease: false
+          make_latest: true
           body: |
             APK da LevaGo (Cliente, Estafeta e Admin).
             Abre o site https://levago.pages.dev dentro da app.
@@ -130,7 +133,8 @@ jobs:
         with:
           tag_name: apk-latest
           name: LevaGo Android (última versão)
-          prerelease: true
+          prerelease: false
+          make_latest: false
           overwrite_files: true
           body: |
             Última versão do APK da LevaGo (2.0.${{ github.run_number }}).
