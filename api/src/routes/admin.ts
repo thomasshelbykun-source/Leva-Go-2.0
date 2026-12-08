@@ -5,7 +5,7 @@ import { all, bad, conflict, files, forbidden, getSetting, need, normalizePhone,
 import { checkRoadDistance, pointInPolygon, priceFor, STATUS_LABELS, vehicleCanCarry, type LonLat, type OrderStatus, type PricingRule } from '../lib/domain.js';
 import { custodyStmt } from '../lib/custody.js';
 import { applyPaymentEvent } from './payments.js';
-import { actorRole, auditStmt, notifyStmt, requireRole, transition, type OrderRow } from '../lib/services.js';
+import { actorRole, auditStmt, guardedBatch, notifyStmt, requireRole, transition, type OrderRow } from '../lib/services.js';
 
 const r = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -829,6 +829,34 @@ r.get('/settings', async (c) => {
   return c.json({ settings: settings.map((s) => ({ ...s, value: parseJson(s.value, {}) })), hours, admins: admins.map((a) => ({ ...a, phone: maskPhone(String(a.phone)) })) });
 });
 
+r.get('/commission', async (c) => {
+  admin(c);
+  const setting = await one(c.env.DB, `SELECT 10000 - independent_courier_share_bps() AS platform_bps, version
+      FROM system_settings WHERE key = 'courier_pay'`);
+  if (!setting) throw notFound('Definição de comissão indisponível.');
+  return c.json(setting);
+});
+
+r.put('/commission', async (c) => {
+  const u = admin(c);
+  const b = need<{ platform_bps: number; version: number; reason: string }>(await c.req.json(), {
+    platform_bps: v.int(0, 10000), version: v.int(1, 2147483647), ...reasonRule,
+  });
+  const before = await one<{ platform_bps: number }>(c.env.DB,
+    "SELECT 10000 - independent_courier_share_bps() AS platform_bps FROM system_settings WHERE key='courier_pay' AND version=?", b.version);
+  const stale = () => conflict('comissao_alterada', 'A comissão foi alterada. Actualize a página antes de guardar.');
+  if (!before) throw stale();
+  const update = c.env.DB.prepare(`UPDATE system_settings
+    SET value = jsonb_set(value::jsonb, '{independent_share_bps}', to_jsonb(?::integer))::text,
+        version = version + 1, updated_by = ?, updated_at = ?
+    WHERE key = 'courier_pay' AND version = ?`).bind(10000 - b.platform_bps, u.id, nowIso(), b.version);
+  const ok = await guardedBatch(c.env.DB, update, [
+    auditStmt(c.env.DB, who(u), 'commission.update', 'system_setting', 'courier_pay', b.reason, before, { platform_bps: b.platform_bps }),
+  ]);
+  if (!ok) throw stale();
+  return c.json({ platform_bps: b.platform_bps, version: b.version + 1 });
+});
+
 const EDITABLE_SETTINGS = ['company', 'limits', 'payments', 'courier_pay', 'scheduling', 'service_types', 'app', 'plans'];
 
 r.put('/settings/:key', async (c) => {
@@ -836,6 +864,11 @@ r.put('/settings/:key', async (c) => {
   const key = c.req.param('key');
   if (!EDITABLE_SETTINGS.includes(key)) throw notFound();
   const b = need<{ value: Record<string, unknown>; reason: string }>(await c.req.json(), { value: (x) => (x && typeof x === 'object' && !Array.isArray(x) ? null : 'Valor inválido.'), ...reasonRule });
+  if (key === 'courier_pay') {
+    const share = b.value.independent_share_bps;
+    const own = b.value.own_per_delivery_cents;
+    if ((share !== undefined && v.int(0, 10000)(share)) || (own !== undefined && v.int(0, 2147483647)(own))) throw bad('remuneracao', 'Indique uma repartição válida e um valor por contrato em centavos.');
+  }
   if (key === 'limits') {
     const l = b.value as { max_weight_kg?: number; max_road_distance_m?: number };
     // Peso aprovado: 15 kg no máximo. A distância segue a cobertura de Quelimane (máximo de 25 km por estrada).

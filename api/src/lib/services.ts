@@ -86,6 +86,7 @@ export interface OrderRow {
   status: OrderStatus;
   assigned_courier_id: string | null;
   price_cents: number;
+  independent_share_bps: number;
   payment_method: string;
   payment_status: string;
   weight_kg: number;
@@ -148,8 +149,10 @@ export async function guardedBatch(db: Db, first: Stmt, rest: Stmt[]): Promise<b
 /** Créditos ao estafeta quando a entrega é concluída (idempotente pela chave única do livro). */
 export async function earningStmt(db: Db, courierId: string, order: OrderRow) {
   const prof = await one<{ link_type: 'proprio' | 'independente' }>(db, 'SELECT link_type FROM courier_profiles WHERE user_id = ?', courierId);
-  const cfg = await getSetting(db, 'courier_pay', { independent_share_bps: 7000, own_per_delivery_cents: 0 });
-  const amount = courierEarning(prof?.link_type ?? 'independente', order.price_cents, cfg);
+  const contract = await getSetting(db, 'courier_pay', { own_per_delivery_cents: 0 });
+  const amount = courierEarning(prof?.link_type ?? 'independente', order.price_cents, {
+    independent_share_bps: order.independent_share_bps, own_per_delivery_cents: contract.own_per_delivery_cents,
+  });
   return db
     .prepare("INSERT INTO earnings_ledger (id, courier_id, order_id, kind, amount_cents, note) VALUES (?,?,?,'entrega',?,?) ON CONFLICT DO NOTHING")
     .bind(uuid(), courierId, order.id, amount, prof?.link_type === 'proprio' ? 'Estafeta próprio: remuneração por contrato' : 'Entrega concluída');

@@ -111,7 +111,7 @@ export function Payments() {
   const [amount, setAmount] = useState('');
   const isSuper = me?.roles.includes('super_admin');
   return (
-    <Page title="Pagamentos" wide>
+    <Page title="Pagamentos" wide actions={<Link className="link" to="/admin/comissao">Comissão da LevaGo</Link>}>
       <Notice>M-Pesa e e-Mola são pagamentos manuais. Confirme só depois de ver o valor e o código no extracto da conta LevaGo. Um print ou SMS enviado pelo cliente não confirma o pagamento.</Notice>
       <Loaded q={q}>
         {(d) => (
@@ -218,7 +218,7 @@ export function Pricing() {
   const [approved, setApproved] = useState(false);
   const set = (i: number, k: keyof Rule, v: string) => setRules(rules.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   return (
-    <Page title="Tarifas" wide>
+    <Page title="Tarifas" wide actions={<Link className="link" to="/admin/comissao">Comissão da LevaGo</Link>}>
       <Notice tone="warn">Os valores da tabela de preços ainda dependem de aprovação da direcção. Publique só valores aprovados.</Notice>
       <Card className="stack">
         <h3>Nova versão (rascunho)</h3>
@@ -622,6 +622,7 @@ export function Settings() {
                     </>
                   ) : (
                     <>
+                      {s.key === 'courier_pay' && <Link className="link" to="/admin/comissao">Gerir a comissão da LevaGo</Link>}
                       <KV items={Object.entries(s.value).map(([k, v]) => [k.replace(/_/g, ' '), typeof v === 'object' ? JSON.stringify(v) : String(v)])} />
                       {(isSuper || !['limits', 'payments'].includes(s.key)) && <Button kind="secondary" onClick={() => setEdit({ key: s.key, text: JSON.stringify(s.value, null, 2) })}>Editar</Button>}
                     </>

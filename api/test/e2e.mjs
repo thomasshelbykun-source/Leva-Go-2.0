@@ -121,6 +121,16 @@ async function main() {
     ok(qn.status === 200 && qn.data.currency === 'MZN' && qn.data.quote_id && qn.data.expires_at, 'cotação devolve quote_id, MZN e validade');
     ok(qe.data.total_cents > qn.data.total_cents, 'expressa custa mais que normal');
 
+    const currentCommission = (await api('GET', '/admin/commission', { token: adminToken })).data;
+    ok(currentCommission.platform_bps === 3000, 'a comissão recupera a repartição já existente');
+    const rate = { platform_bps: 1234, version: currentCommission.version, reason: 'Aprovação em teste' };
+    ok((await api('PUT', '/admin/commission', { token: cli.token, body: rate })).status === 403, 'cliente não altera a comissão');
+    for (const invalid of [-1, 10001, 10.5, '12.34']) {
+      ok((await api('PUT', '/admin/commission', { token: adminToken, body: { ...rate, platform_bps: invalid } })).status === 400, 'percentagem inválida rejeitada');
+    }
+    const changed = await api('PUT', '/admin/commission', { token: adminToken, body: rate });
+    ok(changed.status === 200 && changed.data.platform_bps === 1234, 'admin guarda 12,34% de comissão');
+    ok((await api('PUT', '/admin/commission', { token: adminToken, body: rate })).status === 409, 'edição desactualizada não substitui a comissão');
     console.log('Pedido e pagamento (BR-06)');
     const orderBody = { quote_id: qn.data.quote_id, recipient_name: 'Dino Destinatário', recipient_phone: '843000001', category: 'documentos', description: 'Envelope A4', payment_method: 'sandbox', declaration_accepted: true, quantity: 1, declared_value_mt: 500, fragile: false };
     ok((await api('POST', '/orders', { token: cli.token, body: orderBody })).status === 400, 'sem Idempotency-Key é rejeitado');
@@ -131,6 +141,10 @@ async function main() {
     ok(o1b.status === 200 && o1b.data.id === o1.data.id, 'repetição com a mesma chave devolve o mesmo pedido');
     ok((await api('POST', '/orders', { token: cli.token, body: orderBody, idem: 'pedido-0002' })).status === 409, 'cotação já usada não cria segundo pedido');
     const orderId = o1.data.id;
+    const restore = await api('PUT', '/admin/commission', { token: adminToken, body: {
+      platform_bps: currentCommission.platform_bps, version: changed.data.version, reason: 'Repor a comissão para os pedidos seguintes',
+    } });
+    ok(restore.status === 200 && o1.data.price_cents === qn.data.total_cents, 'a divisão do valor não aumenta o pagamento do cliente');
     const deliveryCode = o1.data.delivery_code;
     const pickupCode = o1.data.pickup_code;
     ok(/^\d{4}$/.test(pickupCode) && o1.data.has_pickup_code, 'código de recolha gerado e guardado só como hash');
@@ -167,7 +181,7 @@ async function main() {
     const avail = await api('GET', '/courier/orders/available', { token: c1.token });
     const offer = avail.data.items.find((x) => x.id === orderId);
     ok(!!offer && offer.dropoff_area && !offer.recipient, 'pedido disponível mostra só zona aproximada do destino');
-    ok(offer.earning_cents === Math.round(afterPay.data.price_cents * 0.7), 'remuneração do independente = 70% (configurável)');
+    ok(offer.earning_cents === Math.round(afterPay.data.price_cents * 8766 / 10000), 'oferta mantém a parte de 87,66% fixada na criação do pedido');
 
     console.log('Aceite atómico (M3)');
     const [a1, a2] = await Promise.all([

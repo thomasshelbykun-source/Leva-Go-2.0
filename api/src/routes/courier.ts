@@ -129,7 +129,7 @@ r.get('/orders/available', async (c) => {
   if (!profile?.is_online) return c.json({ online: false, items: [] });
   const rows = await all<OrderRow & { pickup_snapshot: string; dropoff_snapshot: string; service_type: string; road_distance_m: number; created_at: string; scheduled_at: string | null }>(
     c.env.DB,
-    `SELECT id, code, status, assigned_courier_id, service_type, weight_kg, road_distance_m, price_cents, payment_method, payment_status, pickup_snapshot, dropoff_snapshot, created_at, scheduled_at, customer_id
+    `SELECT id, code, status, assigned_courier_id, service_type, weight_kg, road_distance_m, price_cents, independent_share_bps, payment_method, payment_status, pickup_snapshot, dropoff_snapshot, created_at, scheduled_at, customer_id
        FROM orders
       WHERE (status = 'PENDENTE_ATRIBUICAO' AND (scheduled_at IS NULL OR scheduled_at <= ?))
          OR (status = 'ATRIBUIDO' AND assigned_courier_id = ?)
@@ -138,7 +138,7 @@ r.get('/orders/available', async (c) => {
     new Date(Date.now() + 30 * 60_000).toISOString(),
     u.id,
   );
-  const cfg = await getSetting(c.env.DB, 'courier_pay', { independent_share_bps: 7000, own_per_delivery_cents: 0 });
+  const contract = await getSetting(c.env.DB, 'courier_pay', { own_per_delivery_cents: 0 });
   return c.json({
     online: true,
     items: rows
@@ -151,7 +151,9 @@ r.get('/orders/available', async (c) => {
           road_distance_m: o.road_distance_m, scheduled_at: o.scheduled_at, created_at: o.created_at,
           pickup: { text: pickup.text, lat: pickup.lat, lon: pickup.lon },
           dropoff_area: approx(drop),
-          earning_cents: courierEarning((profile?.link_type as 'proprio' | 'independente') ?? 'independente', o.price_cents, cfg),
+          earning_cents: courierEarning((profile?.link_type as 'proprio' | 'independente') ?? 'independente', o.price_cents, {
+            independent_share_bps: o.independent_share_bps, own_per_delivery_cents: contract.own_per_delivery_cents,
+          }),
         };
       }),
   });
