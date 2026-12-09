@@ -16,7 +16,7 @@ const BASE = `http://127.0.0.1:${PORT}/v1`;
 const ADMIN_URL = process.env.TEST_DATABASE_URL ?? 'postgres://postgres@localhost:5432/postgres';
 const DB_NAME = `levago_e2e_${randomBytes(4).toString('hex')}`;
 const dbUrl = (() => { const u = new URL(ADMIN_URL); u.pathname = `/${DB_NAME}`; return u.toString(); })();
-const adminSql = async (url, sql) => { const c = new pg.Client({ connectionString: url }); c.on('error', () => {}); await c.connect(); try { return await c.query(sql); } finally { await c.end(); } };
+const adminSql = async (url, sql, params) => { const c = new pg.Client({ connectionString: url }); c.on('error', () => {}); await c.connect(); try { return await c.query(sql, params); } finally { await c.end(); } };
 
 let failures = 0;
 const ok = (cond, msg) => {

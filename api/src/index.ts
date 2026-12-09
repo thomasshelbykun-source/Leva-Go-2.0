@@ -122,11 +122,15 @@ app.get('/', (c) => c.json({ service: 'levago-api', version: '2.0.0' }));
 /** Configuração pública: versão mínima, horários, cobertura e modalidades (sem dados privados). */
 app.get('/v1/config', async (c) => {
   const db = c.env.DB;
-  const hours = await loadHours(db);
-  const zones = await all<{ id: string; name: string; kind: string; polygon: string; city: string }>(db, 'SELECT id, name, kind, polygon, city FROM service_zones WHERE active = 1');
-  const settings = Object.fromEntries((await all<{ key: string; value: string }>(db, "SELECT key, value FROM system_settings WHERE key IN ('company','limits','service_types','app','scheduling')")).map((s) => [s.key, parseJson(s.value, {})]));
-  const pay = await getSetting(db, 'payments', PAY_DEFAULTS);
-  const pricing = await one<{ id: string; version: number }>(db, "SELECT id, version FROM pricing_versions WHERE status = 'published' ORDER BY version DESC LIMIT 1");
+  const [hours, zones, rows, pay, pricing, paysuite] = await Promise.all([
+    loadHours(db),
+    all<{ id: string; name: string; kind: string; polygon: string; city: string }>(db, 'SELECT id, name, kind, polygon, city FROM service_zones WHERE active = 1'),
+    all<{ key: string; value: string }>(db, "SELECT key, value FROM system_settings WHERE key IN ('company','limits','service_types','app','scheduling')"),
+    getSetting(db, 'payments', PAY_DEFAULTS),
+    one<{ id: string; version: number }>(db, "SELECT id, version FROM pricing_versions WHERE status = 'published' ORDER BY version DESC LIMIT 1"),
+    paysuiteReady(c.env),
+  ]);
+  const settings = Object.fromEntries(rows.map((s) => [s.key, parseJson(s.value, {})]));
   const now = fitsBusinessHours(new Date(), 0, hours);
   return c.json({
     ...envFlags(c.env),
@@ -139,7 +143,7 @@ app.get('/v1/config', async (c) => {
     payment_methods: {
       // M-Pesa e e-Mola manuais: só aparecem quando o Admin os liga e indica o número que recebe.
       ...manualMethods(pay),
-      paysuite: await paysuiteReady(c.env),
+      paysuite,
       sandbox: pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production',
       na_entrega: pay.pay_on_delivery_enabled,
     },
