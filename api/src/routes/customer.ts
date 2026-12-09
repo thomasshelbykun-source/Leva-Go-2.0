@@ -1,4 +1,5 @@
 import { paySuiteConfig, paysuiteReady } from '../lib/paysuite-config.js';
+import { refreshPaySuite } from './payments.js';
 import { createCheckout } from '../lib/paysuite.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
@@ -675,13 +676,21 @@ r.post('/payments/intents', async (c) => {
 
 r.get('/payments/intents/:id', async (c) => {
   const u = requireRole(c, 'customer');
-  const pi = await one<{ id: string; provider: 'paysuite' | 'mpesa' | 'emola' | 'sandbox'; status: string; amount_cents: number; provider_ref: string; order_code: string | null }>(
+  const readIntent = () => one<{ id: string; provider: 'paysuite' | 'mpesa' | 'emola' | 'sandbox'; status: string; amount_cents: number; provider_ref: string; updated_at: string; order_code: string | null }>(
     c.env.DB,
-    `SELECT p.id, p.provider, p.status, p.amount_cents, p.failure_reason, p.order_id, p.subscription_id, p.provider_ref, p.checkout_url, p.manual_txn_ref, p.manual_submitted_at, p.created_at, o.code AS order_code
+    `SELECT p.id, p.provider, p.status, p.amount_cents, p.failure_reason, p.order_id, p.subscription_id, p.provider_ref, p.checkout_url, p.manual_txn_ref, p.manual_submitted_at, p.created_at, p.updated_at, o.code AS order_code
        FROM payment_intents p LEFT JOIN orders o ON o.id = p.order_id WHERE p.id = ? AND p.customer_id = ?`,
     c.req.param('id'), u.id,
   );
+  let pi = await readIntent();
   if (!pi) throw notFound();
+  if (pi.provider === 'paysuite' && pi.status === 'pending' && pi.provider_ref) {
+    const cutoff = new Date(Date.now() - 30_000).toISOString();
+    if (pi.updated_at <= cutoff) {
+      await refreshPaySuite(c.env, pi, cutoff);
+      pi = await readIntent() ?? pi;
+    }
+  }
   const pay = await getSetting(c.env.DB, 'payments', PAY_DEFAULTS);
   return c.json({ ...pi, manual: pi.provider === 'sandbox' || pi.provider === 'paysuite' ? null : manualInstructions(pay, pi.provider, pi.amount_cents, pi.order_code ?? pi.provider_ref) });
 });

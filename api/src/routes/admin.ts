@@ -876,10 +876,11 @@ r.put('/settings/paysuite', async (c) => {
   if (cfg.row.version !== b.version) throw stale();
   const token = b.token?.trim();
   const webhook = b.webhook?.trim();
+  if (webhook && /^https?:\/\//i.test(webhook)) throw bad('webhook', 'O campo pede o segredo de assinatura fornecido pela PaySuite. O endereço do webhook fica no campo URL.');
   if (token && !/^[!-~]+$/.test(token)) throw bad('token', 'Copie apenas o token da API, sem espaços ou quebras de linha.');
   if (!token && !webhook && b.enabled === cfg.enabled) return c.json(paySuiteAdminStatus(cfg));
-  if (b.enabled && (!(token || cfg.token) || !(webhook || cfg.webhook))) {
-    throw bad('faltam_chaves', 'Introduza o token da API e o segredo do webhook para ligar a PaySuite.');
+  if (b.enabled && !(token || cfg.token)) {
+    throw bad('faltam_chaves', 'Introduza o token da API da LevaGo para ligar a PaySuite.');
   }
   const [tokenBox, webhookBox] = await Promise.all([
     token ? sealPaySuite(c.env, 'api_token', token) : cfg.row.api_token,

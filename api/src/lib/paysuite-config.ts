@@ -48,9 +48,11 @@ export async function paySuiteConfig(env: Env, version?: number) {
     ? await one<Stored>(env.DB, 'SELECT * FROM paysuite_config ORDER BY version DESC LIMIT 1')
     : await one<Stored>(env.DB, 'SELECT * FROM paysuite_config WHERE version = ?', version);
   if (!row) throw new ApiError(503, 'config_paysuite', 'A configuração da PaySuite está indisponível.');
-  const [token, webhook] = await Promise.all([openSecret(env, row, 'api_token'), openSecret(env, row, 'webhook_secret')]);
+  const [token, storedWebhook] = await Promise.all([openSecret(env, row, 'api_token'), openSecret(env, row, 'webhook_secret')]);
+  // Instalações anteriores podiam guardar o URL público no campo do segredo.
+  const webhook = /^https?:\/\//i.test(storedWebhook) ? '' : storedWebhook;
   const enabled = row.enabled ?? Boolean(token && webhook);
-  return { row, token, webhook, enabled, ready: Boolean(enabled && token && webhook) };
+  return { row, token, webhook, enabled, ready: Boolean(enabled && token) };
 }
 
 export async function paysuiteReady(env: Env) {

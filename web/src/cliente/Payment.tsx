@@ -92,18 +92,33 @@ export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
   const [txn, setTxn] = useState('');
   const a = useAction();
 
-  // Acompanha o estado do pagamento até à confirmação pela equipa LevaGo.
+  const pendingId = intent?.status === 'pending' ? intent.id : null;
   useEffect(() => {
-    if (!intent || intent.status !== 'pending') return;
-    const t = setInterval(async () => {
+    if (!pendingId) return;
+    let active = true;
+    let loading = false;
+    const refresh = async () => {
+      if (document.hidden || loading) return;
+      loading = true;
       try {
-        setIntent(await api.get<Intent>(`/payments/intents/${intent.id}`));
+        const current = await api.get<Intent>(`/payments/intents/${pendingId}`);
+        if (active) setIntent(current);
       } catch {
-        /* tenta de novo no próximo ciclo */
+        /* volta a consultar quando houver ligação */
+      } finally {
+        loading = false;
       }
-    }, 5000);
-    return () => clearInterval(t);
-  }, [intent, api]);
+    };
+    const timer = setInterval(refresh, 5000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('pageshow', refresh);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('pageshow', refresh);
+    };
+  }, [pendingId, api]);
 
   useEffect(() => {
     if (intent?.status !== 'succeeded') return;
@@ -210,7 +225,7 @@ export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
               <Card className="stack center">
                 <div className="spinner" />
                 <h3>A aguardar confirmação</h3>
-                <p>Pagamento de {mt(intent.amount_cents)}.</p>
+                <p>Pagamento de {mt(intent.amount_cents)}.{intent.provider === 'paysuite' && ' Ao voltares da PaySuite, esta página verifica o estado automaticamente.'}</p>
                 {intent.provider === 'paysuite' && (intent.checkout_url
                   ? <a className="btn btn-primary" href={intent.checkout_url}>Abrir pagamento na PaySuite</a>
                   : <Notice>Estamos a confirmar a abertura do pagamento. Se a espera continuar, contacta o Apoio com a referência {intent.id}.</Notice>)}
