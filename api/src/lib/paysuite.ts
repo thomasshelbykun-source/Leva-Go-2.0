@@ -11,8 +11,9 @@ export function paymentReference(id: string) {
 
 async function request(token: string, path: string, body?: Record<string, string>) {
   if (!token) throw new ApiError(503, 'paysuite_indisponivel', 'A PaySuite ainda não está disponível.');
+  // Workers aceita «manual» e «follow». Um 3xx fica no servidor, sem reenviar o token.
   return fetch(api + path, {
-    method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(12000),
+    method: body ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(12000),
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
     ...(body ? {body:JSON.stringify(body)} : {}),
   }).catch(() => {

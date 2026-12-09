@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { newIdempotencyKey } from '../shared/api';
 import { useConfig } from '../shared/config';
@@ -33,6 +33,10 @@ const LABEL: Record<string, string> = { paysuite: 'PaySuite', mpesa: 'M-Pesa', e
 /** Pagamento de uma encomenda (/pagar/:id) ou subscrição (/pagar-plano/:id). Pagamentos manuais: nunca pede o PIN. */
 export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
   const { id } = useParams();
+  return <TargetPayment key={kind + id} kind={kind} id={id!} />;
+}
+
+function TargetPayment({ kind, id }: { kind: 'order' | 'subscription'; id: string }) {
   const [search] = useSearchParams();
   const { api, me } = useSession();
   const cfg = useConfig();
@@ -93,6 +97,23 @@ export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
   const [recoveryMessage, setRecoveryMessage] = useState('');
   const a = useAction();
 
+  // Só um toque em Continuar ou Retomar autoriza abrir o checkout. O regresso
+  // da carteira, a reabertura do ecrã e os ciclos de consulta não voltam a abri-lo.
+  const openRequested = useRef(false);
+  useEffect(() => {
+    if (!intent || intent.provider !== 'paysuite' || intent.status !== 'pending') return;
+    const url = intent.checkout_url;
+    if (!url) return;
+    const openIfRequested = () => {
+      if (!openRequested.current || document.hidden) return;
+      openRequested.current = false;
+      window.location.assign(url);
+    };
+    openIfRequested();
+    document.addEventListener('visibilitychange', openIfRequested);
+    return () => document.removeEventListener('visibilitychange', openIfRequested);
+  }, [intent]);
+
   const pendingId = intent?.status === 'pending' ? intent.id : null;
   useEffect(() => {
     if (!pendingId) return;
@@ -128,6 +149,7 @@ export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
   }, [intent?.status, kind, id, nav]);
 
   const start = async () => {
+    openRequested.current = provider === 'paysuite';
     const r = await a.run(() => api.post<Intent>('/payments/intents', { [kind === 'order' ? 'order_id' : 'subscription_id']: id, provider, msisdn }, idem));
     if (r) setIntent(r);
     else void target.reload(true);
@@ -135,6 +157,7 @@ export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
 
   const resumeCheckout = async () => {
     if (!intent) return;
+    openRequested.current = true;
     setRecoveryMessage('');
     await a.run(async () => {
       const result = await api.post<{message?:string}>(`/payments/intents/${intent.id}/resume`, {});
@@ -239,7 +262,7 @@ export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
                   : <><div className="spinner" /><h3>A aguardar confirmação</h3></>}
                 <p>Pagamento de {mt(intent.amount_cents)}.{intent.provider === 'paysuite' && intent.checkout_url && ' Ao voltares da PaySuite, esta página verifica o estado automaticamente.'}</p>
                 {intent.provider === 'paysuite' && (intent.checkout_url
-                  ? <a className="btn btn-primary" href={intent.checkout_url}>Abrir pagamento na PaySuite</a>
+                  ? <a className="btn btn-primary" href={intent.checkout_url} onClick={() => { openRequested.current = false; }}>Abrir pagamento na PaySuite</a>
                   : <>
                     <p>A LevaGo vai procurar o pagamento na PaySuite. Podes retomar esta tentativa com a mesma referência.</p>
                     <Button busy={a.busy} onClick={resumeCheckout}>Retomar pagamento</Button>
