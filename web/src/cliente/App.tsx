@@ -1,12 +1,16 @@
+import { lazy } from 'react';
 import { NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { Icon, type IconName } from '../shared/brand';
 import { RequireAuth } from '../shared/session';
 import { Navigate } from 'react-router-dom';
-import { NewOrder } from './NewOrder';
-import { Payment } from './Payment';
 import { Home, Notifications, Orders, Plans, Profile, Support } from './Screens';
-import { Receipt, Track } from './Track';
-import { IncidentDetail, MyIncidents } from './Incidents';
+
+const NewOrder = lazy(() => import('./NewOrder').then(m => ({ default: m.NewOrder })));
+const Payment = lazy(() => import('./Payment').then(m => ({ default: m.Payment })));
+const Receipt = lazy(() => import('./Track').then(m => ({ default: m.Receipt })));
+const Track = lazy(() => import('./Track').then(m => ({ default: m.Track })));
+const IncidentDetail = lazy(() => import('./Incidents').then(m => ({ default: m.IncidentDetail })));
+const MyIncidents = lazy(() => import('./Incidents').then(m => ({ default: m.MyIncidents })));
 
 const BASE = '/cliente';
 const TABS: [string, IconName, string][] = [

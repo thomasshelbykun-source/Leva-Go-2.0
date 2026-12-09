@@ -1,73 +1,17 @@
-@import './fonts/poppins.css';
+@import './entrada.css';
 
 :root {
-  --photo-hero-cliente: url('/img/hero-cliente.webp');
-  --photo-auth-cliente: url('/img/auth-cliente.webp');
-  --photo-bg-estafeta: url('/img/bg-estafeta.webp');
   --photo-bg-cliente: url('/img/bg-cliente.webp');
+  --photo-bg-estafeta: url('/img/bg-estafeta.webp');
+  --photo-auth-cliente: url('/img/auth-cliente.webp');
 }
 @media (max-width: 640px) {
   :root {
-    --photo-hero-cliente: url('./images/hero-cliente-mobile.webp');
-    --photo-auth-cliente: url('./images/auth-cliente-mobile.webp');
     --photo-bg-estafeta: url('./images/bg-estafeta-mobile.webp');
+    --photo-auth-cliente: url('./images/auth-cliente-mobile.webp');
   }
 }
 
-/* LevaGo 2.0: cores da marca, iguais às maquetas aprovadas: azul-marinho e laranja. */
-:root {
-  --navy: #0d2a4f;
-  --navy-2: #163a66;
-  --orange: #f26a12;
-  --orange-ink: #b84d06;
-  --bg: #f3f5f9;
-  --surface: #ffffff;
-  --surface-2: #eef2f7;
-  --text: #13213a;
-  --muted: #5b6b82;
-  --line: #d9e0ea;
-  --ok: #15803d;
-  --ok-bg: #dcfce7;
-  --warn: #92400e;
-  --warn-bg: #fef3c7;
-  --bad: #b91c1c;
-  --bad-bg: #fee2e2;
-  --info: #1d4ed8;
-  --info-bg: #dbeafe;
-  --radius: 14px;
-  --shadow: 0 1px 2px rgb(16 43 80 / 6%), 0 4px 16px rgb(16 43 80 / 6%);
-  color-scheme: light;
-  font-family: 'Poppins', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  font-size: 16px;
-  line-height: 1.45;
-}
-:root[data-theme='dark'] {
-  --bg: #0b1424;
-  --surface: #13213a;
-  --surface-2: #1b2c4a;
-  --text: #e8eef7;
-  --muted: #9aabc4;
-  --line: #26385a;
-  --ok-bg: #12351f;
-  --ok: #86efac;
-  --warn-bg: #3d2a0a;
-  --warn: #fcd34d;
-  --bad-bg: #3b1212;
-  --bad: #fca5a5;
-  --info-bg: #142a52;
-  --info: #93c5fd;
-  --orange-ink: #ffb25c;
-  color-scheme: dark;
-}
-
-* { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text); }
-a { color: var(--orange-ink); }
-h1, h2, h3 { margin: 0; line-height: 1.2; }
-h1 { font-size: 1.35rem; }
-h2 { font-size: 1.2rem; }
-h3 { font-size: 1.02rem; }
-p { margin: 0; }
 small, .small { font-size: 0.85rem; color: var(--muted); }
 .muted { color: var(--muted); }
 .center { text-align: center; }
@@ -228,16 +172,7 @@ input:disabled { opacity: 0.6; }
 .online-card.on { border-color: var(--ok); background: color-mix(in srgb, var(--ok-bg) 60%, var(--surface)); }
 
 /* ---------------------------------------------------------------- Marca */
-.logo { display: inline-flex; flex-direction: column; align-items: center; gap: 0.25rem; }
-.logo-row { display: flex; align-items: center; gap: 0.15rem; }
-.logo-word { font-weight: 800; font-style: italic; letter-spacing: -0.02em; line-height: 1; }
-.logo-leva { color: var(--navy); }
-.logo-go { color: var(--orange); }
-.logo-light .logo-leva { color: #fff; }
-.logo-slogan { color: inherit; font-weight: 600; font-size: 0.82rem; }
-.logo-light .logo-slogan { color: #fff; }
-:root[data-theme='dark'] .logo:not(.logo-light) .logo-leva { color: #fff; }
-.icon { flex: none; }
+
 .avatar { display: inline-grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--orange); color: #fff; font-weight: 700; flex: none; }
 
 /* ---------------------------------------------------------------- Página inicial (escolha de área) */
@@ -403,7 +338,7 @@ td input { min-height: 36px; padding: 0.35rem 0.5rem; }
 
 /* Fotos de fundo por área (recortadas, sem o logótipo gravado na imagem; o logótipo vem do SVG). */
 .welcome-cliente, .welcome-estafeta { background-color: var(--navy); background-size: cover; background-position: center 30%; }
-.welcome-cliente { background-image: linear-gradient(180deg, rgb(8 27 51 / 88%) 0%, rgb(8 27 51 / 30%) 32%, rgb(8 27 51 / 15%) 42%, rgb(8 27 51 / 94%) 64%), var(--photo-bg-cliente); }
+.welcome-cliente { background-image: linear-gradient(180deg, rgb(8 27 51 / 88%) 0%, rgb(8 27 51 / 30%) 32%, rgb(8 27 51 / 15%) 42%, rgb(8 27 51 / 94%) 64%), url('/img/bg-cliente.webp'); }
 .welcome-estafeta { background-image: linear-gradient(180deg, rgb(8 27 51 / 88%) 0%, rgb(8 27 51 / 30%) 32%, rgb(8 27 51 / 20%) 50%, rgb(8 27 51 / 92%) 78%), var(--photo-bg-estafeta); }
 @media (min-width: 900px) {
   .welcome-cliente, .welcome-estafeta { background-position: center 40%; }
@@ -508,69 +443,6 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem;
 .in-app * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 .in-app .hs .choice, .in-app .hs .btn-secondary { background: rgb(13 42 79 / 72%); }
 
-/* ------------------------------------------------------------------ Boas-vindas do cliente (mockup 2026-11-04) */
-.wl { min-height: 100dvh; background: #052441; color: #fff; display: flex; justify-content: center; }
-.wl-inner {
-  --hw: min(100vw, 520px);
-  --hero: max(calc(var(--hw) * 0.78), calc(100dvh - 470px));
-  position: relative; width: 100%; max-width: 520px; min-height: 100dvh; display: flex; flex-direction: column;
-  padding: 0 1.25rem calc(5.5rem + env(safe-area-inset-bottom)); overflow: hidden;
-  background: url(/img/hero-cliente-base.webp) bottom center / 100% auto no-repeat, #052441;
-}
-.wl-inner::before {
-  content: ''; position: absolute; left: 0; right: 0; top: 0; height: var(--hero); pointer-events: none;
-  background:
-    linear-gradient(180deg, rgb(5 36 65 / 0%) 70%, #052441 100%),
-    linear-gradient(90deg, rgb(5 36 65 / 45%) 0%, rgb(5 36 65 / 10%) 50%, rgb(5 36 65 / 0%) 65%),
-    var(--photo-hero-cliente) right top / cover no-repeat;
-}
-.wl-inner > * { position: relative; }
-.wl-logo { position: absolute; left: 1.25rem; top: calc(env(safe-area-inset-top) + var(--hw) * 0.06); }
-.wl-logo .logo-word { font-style: italic; font-weight: 800; letter-spacing: -0.02em; }
-.wl-logo .logo-leva { color: #fff; }
-.wl-swoosh { display: block; width: 62%; height: auto; margin: -0.35rem 0 0 30%; }
-.wl-copy { padding-top: calc(var(--hero) * 0.54); }
-.wl-title { margin: 0; font-size: clamp(1.6rem, 6.6vw, 2.3rem); line-height: 1.14; font-weight: 700; letter-spacing: -0.01em; text-shadow: 0 2px 12px rgb(0 0 0 / 45%); }
-.wl-title em { color: var(--orange); font-style: italic; font-weight: 800; }
-.wl-under { display: block; width: 26%; height: auto; margin: 0.25rem 0 0 0.6rem; }
-.wl-sub { margin: 0.7rem 0 1.4rem; max-width: 14.5em; font-size: clamp(0.98rem, 4vw, 1.2rem); line-height: 1.4; color: #fff; text-shadow: 0 1px 8px rgb(0 0 0 / 50%); }
-.wl-chips { list-style: none; margin: auto 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 0.55rem; }
-.wl-chips li {
-  display: flex; align-items: center; justify-content: center; gap: 0.45rem; min-height: 46px; padding: 0 0.5rem;
-  border: 1px solid rgb(255 255 255 / 22%); border-radius: 14px; background: rgb(10 40 72 / 72%);
-  font-weight: 600; font-size: 0.9rem; white-space: nowrap;
-}
-.wl-chips .icon, .wl-hours .icon, .wl-place .icon { color: var(--orange); flex: none; }
-.wl-hours {
-  display: flex; align-items: center; gap: 0.9rem; margin-top: 0.9rem; padding: 0.8rem 1rem;
-  border: 1px solid rgb(255 255 255 / 22%); border-radius: 16px; background: rgb(10 40 72 / 72%);
-}
-.wl-hours .icon { color: #fff; }
-.wl-hours strong { display: block; font-size: 0.92rem; font-weight: 600; }
-.wl-hours p { margin: 0.2rem 0 0; font-size: 0.78rem; line-height: 1.5; color: rgb(255 255 255 / 92%); }
-.wl-sep { opacity: 0.85; padding: 0 0.1rem 0 0.45rem; }
-.wl-nw { white-space: nowrap; }
-.wl-actions { display: grid; gap: 0.75rem; margin-top: 1.1rem; }
-.wl-btn {
-  display: flex; align-items: center; justify-content: center; gap: 0.9rem; min-height: 58px; border-radius: 999px;
-  font-size: 1.3rem; font-weight: 700; text-decoration: none; color: #fff;
-}
-.wl-btn:hover { text-decoration: none; filter: brightness(1.05); }
-.wl-btn-primary { background: linear-gradient(180deg, #ff7a1a, #f26a12); box-shadow: 0 6px 18px rgb(242 106 18 / 35%); }
-.wl-btn-outline { border: 2px solid #fff; background: transparent; }
-.wl-place { display: flex; align-items: center; justify-content: center; gap: 0.55rem; margin: 1.1rem 0 0; font-size: 1.05rem; }
-.wl-place .icon { color: #fff; }
-.wl-dl, .app-dl { display: flex; align-items: center; justify-content: center; gap: 0.5rem; margin-top: 0.9rem; font-weight: 700; text-decoration: none; }
-.wl-dl { color: #fff; font-size: 1rem; padding: 0.55rem 1rem; border-radius: 999px; background: rgb(255 255 255 / 12%); }
-.app-dl { color: var(--orange-ink); font-size: 0.95rem; }
-.wl-dl:hover, .app-dl:hover { text-decoration: underline; }
-.wl-switch { margin: 0.35rem 0 0; text-align: center; font-size: 0.8rem; }
-.wl-switch a { color: rgb(255 255 255 / 70%); }
-@media (max-width: 370px) {
-  .wl-chips li { font-size: 0.8rem; gap: 0.3rem; }
-  .wl-btn { font-size: 1.15rem; min-height: 52px; }
-}
-
 /* ------------------------------------------------------------------ Entrar / Criar conta (mockups 2026-11-04) */
 .au { min-height: 100dvh; background: #032a4f; display: flex; justify-content: center; }
 .au-inner { position: relative; width: 100%; max-width: 520px; min-height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
@@ -666,7 +538,7 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem;
 @media (min-width: 760px) {
   .au {
     align-items: center; padding: 2.5rem 1rem;
-    background: linear-gradient(180deg, rgb(3 42 79 / 78%), rgb(3 42 79 / 92%)), var(--photo-bg-cliente) center / cover fixed no-repeat, #032a4f;
+    background: linear-gradient(180deg, rgb(3 42 79 / 78%), rgb(3 42 79 / 92%)), url(/img/bg-cliente.webp) center / cover fixed no-repeat, #032a4f;
   }
   .au.au-estafeta { background: linear-gradient(180deg, rgb(3 42 79 / 78%), rgb(3 42 79 / 92%)), var(--photo-bg-estafeta) center / cover fixed no-repeat, #032a4f; }
   .au-inner { max-width: 480px; min-height: 0; border-radius: 30px; background-color: #032a4f; box-shadow: 0 30px 70px rgb(0 0 0 / 50%), 0 0 0 1px rgb(255 255 255 / 8%); }

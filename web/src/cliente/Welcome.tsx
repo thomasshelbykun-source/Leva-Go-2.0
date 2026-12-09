@@ -1,9 +1,9 @@
+import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { AppDownload } from '../shared/AppDownload';
-import { IN_APP } from '../shared/inapp';
-import { Fragment } from 'react';
 import { Icon, Logo } from '../shared/brand';
 import { useConfig } from '../shared/config';
+import { IN_APP } from '../shared/inapp';
 
 // ------------------------------------------------------------------ Boas-vindas
 const WD_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];

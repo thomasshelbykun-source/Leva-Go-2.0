@@ -741,11 +741,14 @@ async function activeSubscription(db: Db, customerId: string) {
 
 r.get('/plans', async (c) => {
   const u = requireRole(c, 'customer');
-  const plans = await all(c.env.DB, "SELECT id, name, description, price_cents, period_days, deliveries_included, max_weight_kg, service_types FROM subscription_plans WHERE status = 'published' ORDER BY price_cents");
-  const subs = await all(c.env.DB, 'SELECT id, plan_id, status, plan_snapshot, current_period_end, auto_renew, created_at FROM subscriptions WHERE customer_id = ? ORDER BY created_at DESC LIMIT 10', u.id);
+  const [plans, subs, active] = await Promise.all([
+    all(c.env.DB, "SELECT id, name, description, price_cents, period_days, deliveries_included, max_weight_kg, service_types FROM subscription_plans WHERE status = 'published' ORDER BY price_cents"),
+    all(c.env.DB, 'SELECT id, plan_id, status, plan_snapshot, current_period_end, auto_renew, created_at FROM subscriptions WHERE customer_id = ? ORDER BY created_at DESC LIMIT 10', u.id),
+    activeSubscription(c.env.DB, u.id),
+  ]);
   return c.json({
     plans: plans.map((p) => ({ ...p, service_types: parseJson(p.service_types, []) })),
-    active: await activeSubscription(c.env.DB, u.id),
+    active,
     history: subs.map((s) => ({ ...s, plan_snapshot: parseJson(s.plan_snapshot, {}) })),
   });
 });
@@ -771,16 +774,22 @@ r.post('/subscriptions', async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare('SELECT id FROM users WHERE id=? FOR UPDATE').bind(u.id),
     c.env.DB.prepare(`UPDATE subscriptions s SET status='cancelled', cancelled_at=? WHERE customer_id=?
-      AND status='pending_payment' AND plan_id<>? AND NOT EXISTS (
-        SELECT 1 FROM payment_intents WHERE subscription_id=s.id AND status='pending')`).bind(nowIso(), u.id, b.plan_id),
+      AND status='pending_payment' AND plan_id<>?`).bind(nowIso(), u.id, b.plan_id),
     c.env.DB.prepare(`INSERT INTO subscriptions (id,customer_id,plan_id,plan_snapshot)
-      SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM subscriptions WHERE customer_id=? AND status='pending_payment')`)
-      .bind(id, u.id, b.plan_id, JSON.stringify(snapshot), u.id),
+      SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM subscriptions WHERE customer_id=? AND status='pending_payment')
+        AND NOT EXISTS (SELECT 1 FROM subscriptions s JOIN subscription_entitlements e
+          ON e.subscription_id=s.id AND e.period_start=s.current_period_start
+          WHERE s.customer_id=? AND s.status='active' AND s.current_period_end>? AND e.deliveries_used<e.deliveries_total)`)
+      .bind(id, u.id, b.plan_id, JSON.stringify(snapshot), u.id, u.id, nowIso()),
   ]);
-  const pending = await one<{id: string; plan_id: string; plan_snapshot: string}>(c.env.DB,
-    "SELECT id, plan_id, plan_snapshot FROM subscriptions WHERE customer_id=? AND status='pending_payment' ORDER BY created_at DESC LIMIT 1", u.id);
-  if (pending?.plan_id !== b.plan_id) throw conflict('pagamento_em_curso', 'Já tens outro pacote com pagamento em curso. Consulta-o em Subscrição.');
-  return c.json({ id: pending.id, status: 'pending_payment', amount_cents: parseJson(pending.plan_snapshot, snapshot).price_cents }, pending.id === id ? 201 : 200);
+  const pending = await one<{id: string; plan_snapshot: string; payment_id: string | null; checkout_url: string | null}>(c.env.DB,
+    `SELECT s.id, s.plan_snapshot, p.id AS payment_id, p.checkout_url
+     FROM subscriptions s LEFT JOIN payment_intents p ON p.subscription_id=s.id AND p.status='pending'
+     WHERE s.customer_id=? AND s.plan_id=? AND s.status='pending_payment'
+     ORDER BY s.created_at DESC, p.created_at DESC LIMIT 1`, u.id, b.plan_id);
+  if (!pending) throw conflict('plano_alterado', 'O teu plano mudou. Actualiza a página para consultar a subscrição.');
+  return c.json({ id: pending.id, status: 'pending_payment', amount_cents: parseJson(pending.plan_snapshot, snapshot).price_cents,
+    payment_id: pending.payment_id, checkout_url: pending.checkout_url }, pending.id === id ? 201 : 200);
 });
 
 /** Subscrição do próprio cliente (usada na página de pagamento do plano). */

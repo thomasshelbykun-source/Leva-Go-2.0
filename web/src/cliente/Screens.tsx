@@ -1,3 +1,6 @@
+import { IN_APP } from '../shared/inapp';
+import { newIdempotencyKey } from '../shared/api';
+import { HeroSheet } from '../shared/Hero';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Avatar, Icon, Logo, type IconName } from '../shared/brand';
@@ -158,7 +161,7 @@ function HomeNoPlan({ h }: { h: any }) {
 
 /** Grelha de planos publicada pelo Admin. «Contratar» cria a subscrição e abre o pagamento. */
 export function PlanGrid({ plans, recommended, supplement }: { plans: any[]; recommended?: string; supplement?: number }) {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const nav = useNavigate();
   const a = useAction();
   const cfg = useConfig();
@@ -182,10 +185,20 @@ export function PlanGrid({ plans, recommended, supplement }: { plans: any[]; rec
               type="button"
               className={`cx-btn ${p.id === recommended ? 'cx-btn-primary' : ''}`}
               disabled={a.busy || !canPay}
-              onClick={async () => {
-                const s = await a.run(() => api.post<{ id: string }>('/subscriptions', { plan_id: p.id }));
-                if (s) nav(`/cliente/pagar-plano/${s.id}`);
-              }}
+              onClick={() => a.run(async () => {
+                const sub = await api.post<{ id: string; payment_id?: string; checkout_url?: string }>('/subscriptions', { plan_id: p.id });
+                let checkout = sub.checkout_url;
+                if (!sub.payment_id && cfg?.payment_methods.paysuite && me) {
+                  const intent = await api.post<{ checkout_url?: string }>('/payments/intents', {
+                    provider: 'paysuite', subscription_id: sub.id, msisdn: me.phone,
+                  }, newIdempotencyKey());
+                  checkout = intent.checkout_url;
+                }
+                // No Android a carteira abre no navegador externo. Ao voltar à app,
+                // o ecrã do pagamento retoma a consulta desta mesma subscrição.
+                if (!checkout || IN_APP) nav(`/cliente/pagar-plano/${sub.id}`);
+                if (checkout) window.location.assign(checkout);
+              })}
             >
               {a.busy ? 'Aguarde…' : 'Contratar'}
             </button>
