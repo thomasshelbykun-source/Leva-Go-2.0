@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { newIdempotencyKey } from '../shared/api';
 import { useConfig } from '../shared/config';
 import { isMzPhone, mt } from '../shared/format';
@@ -62,7 +62,7 @@ function TargetPayment({ kind, id }: { kind: 'order' | 'subscription'; id: strin
       amount_cents: s.price_cents,
       awaiting: s.status === 'pending_payment',
       closed_message: s.status === 'pending_payment' ? null : s.status === 'active' ? 'Este plano já está activo.' : 'Este plano já não aguarda pagamento. Escolha de novo em Subscrição.',
-      payment: s.payment ?? null,
+      payment: s.status === 'cancelled' ? null : s.payment ?? null,
     };
   }, [id, kind]);
 
@@ -271,11 +271,12 @@ function TargetPayment({ kind, id }: { kind: 'order' | 'subscription'; id: strin
                     <a className="link" href="https://wa.me/258842770696">Contactar o apoio pelo WhatsApp</a>
                   </>)}
                 {intent.provider === 'paysuite' && intent.checkout_url && (
-                  <Button busy={a.busy} onClick={() => a.run(async () => {
+                  <Button kind="secondary" busy={a.busy} onClick={() => a.run(async () => {
                     await api.post(`/payments/intents/${intent.id}/check`, {});
                     setIntent(await api.get<Intent>(`/payments/intents/${intent.id}`));
                   })}>Já paguei · verificar estado</Button>
                 )}
+                {kind === 'subscription' && <Link to="/cliente/planos">Escolher outro pacote</Link>}
                 {intent.provider === 'sandbox' && (
                   <>
                     <Notice tone="warn">Pagamento de teste: escolha o resultado.</Notice>
