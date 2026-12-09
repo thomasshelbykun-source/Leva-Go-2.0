@@ -2,7 +2,7 @@ import { paySuiteConfig } from '../lib/paysuite-config.js';
 import { paymentReference, verifiedEvent } from '../lib/paysuite.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
-import { ApiError, bad, forbidden, isProd, need, notFound, nowIso, one, parseJson, uuid, v, type Env, type Vars } from '../lib/core.js';
+import { all, ApiError, bad, forbidden, isProd, need, notFound, nowIso, one, parseJson, run, uuid, v, type Env, type Vars } from '../lib/core.js';
 import { hmacSha256, timingSafeEqual } from '../lib/crypto.js';
 import { notifyStmt, rateLimit, requireRole } from '../lib/services.js';
 
@@ -85,6 +85,35 @@ export async function applyPaymentEvent(db: Db, ev: ProviderEvent, raw: string) 
   return {status:ev.status};
 }
 
+type PendingCheckout = { id: string; provider_ref: string };
+
+async function reconcileCheckout(env: Env, intent: PendingCheckout) {
+  const event = await verifiedEvent(env, intent.provider_ref, paymentReference(intent.id), true);
+  return event ? applyPaymentEvent(env.DB, event, JSON.stringify(event)) : {status: 'pending'};
+}
+
+// updated_at marca a última consulta enquanto a tentativa está pendente. A reserva
+// na base evita repetir consultas em vários telemóveis e instâncias do Pages.
+export async function refreshPaySuite(env: Env, intent: PendingCheckout, cutoff: string) {
+  const claimed = await run(env.DB, `UPDATE payment_intents SET updated_at=?
+    WHERE id=? AND provider='paysuite' AND status='pending' AND provider_ref=? AND updated_at<=?`,
+    nowIso(), intent.id, intent.provider_ref, cutoff);
+  if (!claimed.meta.changes) return;
+  try {
+    return await reconcileCheckout(env, intent);
+  } catch (err) {
+    console.warn('Consulta de pagamento PaySuite adiada', err instanceof ApiError ? err.code : 'erro_interno');
+  }
+}
+
+export async function refreshPendingPaySuite(env: Env) {
+  const cutoff = new Date(Date.now() - 60_000).toISOString();
+  const pending = await all<PendingCheckout>(env.DB, `SELECT id, provider_ref FROM payment_intents
+    WHERE provider='paysuite' AND status='pending' AND provider_ref IS NOT NULL AND updated_at<=?
+    ORDER BY updated_at, id LIMIT 3`, cutoff);
+  await Promise.all(pending.map(intent => refreshPaySuite(env, intent, cutoff)));
+}
+
 async function validPaySuiteSignature(env: Env, raw: string, signature: string) {
   if (!/^[a-f0-9]{64}$/.test(signature)) return false;
   const matches = async (key: string) => Boolean(key) && timingSafeEqual(signature, await hmacSha256(key, raw));
@@ -111,6 +140,7 @@ r.post('/webhook/:provider', async (c) => {
     if (!(await validPaySuiteSignature(c.env, raw, signature))) throw forbidden('Assinatura inválida.');
     const message = JSON.parse(raw);
     if (!['payment.success','payment.failed'].includes(message?.event)) return c.json({ignored:true});
+    if (typeof message.data?.reference === 'string' && message.data.reference && !message.data.reference.startsWith('LG')) return c.json({ignored:true});
     const data = need<{id:string; reference:string}>(message.data ?? {}, {id:v.str(1,100),reference:v.str(1,50)});
     const verified = await verifiedEvent(c.env,data.id,data.reference);
     if (!verified) throw new ApiError(503, 'pagamento_pendente', 'Aguarda a confirmação.');
@@ -140,8 +170,7 @@ r.post('/intents/:id/check', async (c) => {
   if (!intent) throw notFound();
   if (intent.status !== 'pending' || !intent.provider_ref) return c.json({status: intent.status});
   await rateLimit(c.env.DB, `paysuite-check:${intent.id}`, 4, 1);
-  const event = await verifiedEvent(c.env, intent.provider_ref, paymentReference(intent.id), true);
-  return c.json(event ? await applyPaymentEvent(c.env.DB, event, JSON.stringify(event)) : {status:'pending'});
+  return c.json(await reconcileCheckout(c.env, {id: intent.id, provider_ref: intent.provider_ref}));
 });
 
 /**

@@ -79,7 +79,7 @@ async function main() {
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
         env: { ...process.env, ...vars, PORT: String(PORT), PAYSUITE_API_TOKEN: 'token-de-teste',
-          PAYSUITE_WEBHOOK_SECRET: 'assinatura-de-teste', NODE_OPTIONS: '--import=./test/paysuite-provider.mjs' },
+          CRON_SECRET: 'agenda-apenas-do-teste', PAYSUITE_WEBHOOK_SECRET: 'assinatura-de-teste', NODE_OPTIONS: '--import=./test/paysuite-provider.mjs' },
       });
   process.on('exit', () => { if (workers) try { unlinkSync(envFile); } catch {} });
   let log = '';
@@ -426,7 +426,7 @@ async function main() {
     const resetDone = await api('POST','/auth/reset/finish',{body:{verification_id:reset.data.verification_id,code:reset.data.dev_code,password:'nova-conta123'}});
     ok(resetDone.status === 200, 'Conta sem e-mail recupera o acesso com o código SMS');
     await testarConfigPaySuite({ok,api,adminToken,admin2Token,clientToken:cli.token,workers,adminSql,dbUrl});
-    if (!workers) await testarPaySuite({ok,api,BASE,register,adminToken,admin2Token,orderBody,A,B});
+    if (!workers) await testarPaySuite({ok,api,BASE,register,adminToken,admin2Token,orderBody,A,B,adminSql,dbUrl,otherCustomer:cli.token});
     if (process.env.E2E_SCREENS !== '0') {
       console.log('Testes de ecrã (browser)');
       await testarEcras({ ok, api, apiOrigin: `http://127.0.0.1:${PORT}`, cli, winner, adminToken, bike, reviewVehicleId: retry.data.vehicle_id, orderId, ...ids });

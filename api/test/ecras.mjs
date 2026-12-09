@@ -321,7 +321,7 @@ export async function testarEcras(ctx) {
       await page.getByRole('button', {name:'Guardar PaySuite'}).click();
       await page.getByText('Configuração da PaySuite guardada.').waitFor();
       await page.reload();
-      ok(await token.inputValue() === '' && await page.getByText('Gravado. Preencha apenas para substituir.').count() === 2, 'guarda no painel, conserva o outro campo e reabre ambos como gravados');
+      ok(await token.inputValue() === '' && await page.getByText(/está gravado\. Preencha apenas/).count() === 2, 'guarda no painel, conserva o outro campo e reabre ambos como gravados');
       await context.close();
     }
     await screen('admin', '/admin/zonas', ['Zonas e cobertura', 'Bairros'], 'Zonas e cobertura');

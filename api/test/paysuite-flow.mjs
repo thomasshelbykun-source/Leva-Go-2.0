@@ -10,21 +10,31 @@ export async function testarConfigPaySuite({ok, api, adminToken, admin2Token, cl
   const state = await readConfig();
   ok(state.version === 1 && state.ready === !workers, 'configuração inicial respeita as credenciais já instaladas');
   ok((await api('GET', endpoint, {token: clientToken})).status === 403, 'cliente não acede ao cofre');
+  const wrongSecret = await write({version:state.version, enabled:false, webhook:'https://outra-app.example/webhook'});
+  ok(wrongSecret.status === 400 && wrongSecret.data.error === 'webhook', 'um URL colado como segredo é rejeitado antes de gravar');
   const first = {version: state.version, enabled: false, token: panelToken};
   ok((await write(first, admin2Token)).status === 403 && (await write(first, clientToken)).status === 403, 'só super-admin pode gravar chaves');
-  if (workers) ok((await write({...first, enabled: true})).status === 400, 'não activa PaySuite sem o segredo do webhook');
+  if (workers) ok((await write({version:state.version,enabled:true})).status === 400, 'não activa PaySuite sem token');
   const tokenOnly = await write(first);
   ok(tokenOnly.status === 200 && tokenOnly.data.token_set && !tokenOnly.data.ready, 'guarda um campo com o fornecedor desligado');
   ok((await write({...first, webhook: panelWebhook})).status === 409, 'edição antiga não substitui as chaves novas');
-  const complete = await write({version: tokenOnly.data.version, enabled: true, webhook: panelWebhook, token: ''});
+  let version = tokenOnly.data.version;
+  if (workers) {
+    const apiOnly = await write({version, enabled:true});
+    ok(apiOnly.status === 200 && apiOnly.data.ready && !apiOnly.data.webhook_set, 'activa as consultas com o token da LevaGo e sem segredo do webhook');
+    version = apiOnly.data.version;
+    const unsigned = await api('POST','/payments/webhook/paysuite',{body:{event:'payment.success'}});
+    ok(unsigned.status === 403, 'sem segredo o webhook continua a rejeitar notificações');
+  }
+  const complete = await write({version, enabled: true, webhook: panelWebhook, token: ''});
   ok(complete.status === 200 && complete.data.token_set && complete.data.webhook_set && complete.data.ready, 'segundo campo conserva o token e activa a PaySuite');
   const publicConfig = (await api('GET', '/config')).data;
   ok(publicConfig.payment_methods.paysuite === true, 'API pública reflecte a activação');
-  const stored = (await adminSql(dbUrl, 'SELECT api_token,webhook_secret FROM paysuite_config WHERE version=3')).rows[0];
+  const stored = (await adminSql(dbUrl, 'SELECT api_token,webhook_secret FROM paysuite_config ORDER BY version DESC LIMIT 1')).rows[0];
   const audit = (await adminSql(dbUrl, "SELECT before_json,after_json FROM audit_logs WHERE action='paysuite.update'")).rows;
   const payloads = JSON.stringify([await readConfig(), publicConfig, (await api('GET','/admin/settings',{token:adminToken})).data, audit, stored]);
   const prefix = new URL(dbUrl).password ? 'v1.db.' : 'v1.key.';
-  ok(stored.api_token.startsWith(prefix) && stored.webhook_secret.startsWith(prefix) && audit.length === 2 &&
+  ok(stored.api_token.startsWith(prefix) && stored.webhook_secret.startsWith(prefix) && audit.length === (workers ? 3 : 2) &&
      !payloads.includes(panelToken) && !payloads.includes(panelWebhook), 'base, auditoria e respostas nunca devolvem as chaves em claro');
   if (workers) {
     const off = await write({version: complete.data.version, enabled: false});
@@ -32,7 +42,7 @@ export async function testarConfigPaySuite({ok, api, adminToken, admin2Token, cl
   }
 }
 
-export async function testarPaySuite({ok, api, BASE, register, adminToken, admin2Token, orderBody, A, B}) {
+export async function testarPaySuite({ok, api, BASE, register, adminToken, admin2Token, orderBody, A, B, adminSql, dbUrl, otherCustomer}) {
   const phone = '845222411';
   const {token} = await register('Cliente de teste PaySuite', phone);
   const post = (path, body, idem) => api('POST', path, {token, body, idem});
@@ -52,10 +62,35 @@ export async function testarPaySuite({ok, api, BASE, register, adminToken, admin
     const signature = createHmac('sha256',panelWebhook).update(raw).digest('hex');
     const callback = (sig) => fetch(BASE + '/payments/webhook/paysuite',{method:'POST',body:raw,headers:{'X-Signature':sig}});
     ok((await callback('')).status === 403,'PaySuite exige confirmação assinada para ' + key);
+    const age = async () => {
+      await adminSql(dbUrl, `UPDATE payment_intents SET updated_at='2020-01-01', created_at='2020-01-01' WHERE id='${intent.data.id}'`);
+    };
+    if (key === 'order_id') {
+      const foreign = JSON.stringify({event:'payment.success',data:{id:providerId,reference:'UQorder1'}});
+      const notify = sig => fetch(BASE+'/payments/webhook/paysuite', {method:'POST', body:foreign, headers:{'X-Signature':sig}});
+      const ignored = await notify(createHmac('sha256',panelWebhook).update(foreign).digest('hex'));
+      ok(ignored.status === 200 && (await ignored.json()).ignored && (await notify('')).status === 403, 'a mesma assinatura permite ignorar com segurança o evento de outra aplicação');
+      await adminSql(dbUrl, `UPDATE orders SET created_at='2020-01-01' WHERE id='${id}'`);
+      const sweep = () => api('GET','/internal/housekeeping',{token:'agenda-apenas-do-teste'});
+      for (const condition of ['indisponível', 'pendente']) {
+        await age();
+        const result = await sweep();
+        const subject = await api('GET','/orders/'+id,{token});
+        ok(result.status === 200 && subject.data.status === 'AGUARDA_PAGAMENTO', 'pedido com mais de 30 minutos aguarda a PaySuite ' + condition);
+      }
+      await age();
+      await sweep();
+      ok((await api('GET','/orders/'+id,{token})).data.status === 'PENDENTE_ATRIBUICAO', 'tarefa periódica confirma o pedido sem webhook e com o telemóvel fechado');
+    }
     if (key === 'subscription_id') {
       const state = (await api('GET', endpoint, {token: adminToken})).data;
       const rotated = await api('PUT', endpoint, {token:adminToken,body:{version:state.version,enabled:false,token:'novo-token-teste',webhook:'novo-webhook-teste'}});
       ok(rotated.status === 200 && !rotated.data.ready, 'desliga e troca credenciais após abrir o checkout');
+      await age();
+      const path = '/payments/intents/'+intent.data.id;
+      ok((await api('GET',path,{token:otherCustomer})).status === 404, 'apenas o cliente titular pode consultar a tentativa');
+      const reopened = await api('GET',path,{token});
+      ok(reopened.status === 200 && reopened.data.status === 'succeeded', 'reabrir confirma automaticamente o pacote com a chave original e sem webhook');
       const check = await post('/payments/intents/'+intent.data.id+'/check', {});
       ok(check.data.status === 'succeeded', 'O cliente recupera a confirmação do pacote quando o webhook se atrasa');
     }
