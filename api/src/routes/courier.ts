@@ -12,15 +12,17 @@ const ALLOWED_UPLOADS = ['image/jpeg', 'image/png', 'image/webp', 'application/p
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // limite de 4 MB por ficheiro
 
 async function courierState(db: Db, userId: string) {
-  const profile = await one<{ status: string; link_type: string; is_online: number; rating_avg: number | null; rating_count: number; zone_id: string | null }>(
-    db, 'SELECT * FROM courier_profiles WHERE user_id = ?', userId,
-  );
-  const application = await one<{ id: string; vehicle_id: string | null; status: string; review_note: string | null; created_at: string }>(
-    db, 'SELECT id, vehicle_id, status, review_note, created_at FROM courier_applications WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', userId,
-  );
-  const vehicles = await all<{ id: string; kind: string; plate: string | null; capacity_kg: number; status: string; ownership: string; review_note: string | null }>(
-    db, 'SELECT id, kind, plate, capacity_kg, status, ownership, review_note FROM vehicles WHERE courier_id = ? ORDER BY created_at', userId,
-  );
+  const [profile, application, vehicles] = await Promise.all([
+    one<{ status: string; link_type: string; is_online: number; rating_avg: number | null; rating_count: number; zone_id: string | null }>(
+      db, 'SELECT * FROM courier_profiles WHERE user_id = ?', userId,
+    ),
+    one<{ id: string; vehicle_id: string | null; status: string; review_note: string | null; created_at: string }>(
+      db, 'SELECT id, vehicle_id, status, review_note, created_at FROM courier_applications WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', userId,
+    ),
+    all<{ id: string; kind: string; plate: string | null; capacity_kg: number; status: string; ownership: string; review_note: string | null }>(
+      db, 'SELECT id, kind, plate, capacity_kg, status, ownership, review_note FROM vehicles WHERE courier_id = ? ORDER BY created_at', userId,
+    ),
+  ]);
   const vehicle = vehicles.find((x) => x.status === 'approved') ?? null;
   return { profile, application, vehicles, vehicle };
 }
@@ -85,16 +87,21 @@ r.post('/documents', async (c) => {
 
 r.get('/me', async (c) => {
   const u = requireRole(c, 'customer', 'courier');
-  const st = await courierState(c.env.DB, u.id);
-  const docs = await all(c.env.DB, 'SELECT id, kind, status, vehicle_id, created_at FROM courier_documents WHERE courier_id = ? ORDER BY created_at', u.id);
-  const today = maputoParts(new Date()).date;
-  const earnedToday = await one<{ s: number; n: number }>(
-    c.env.DB,
-    "SELECT COALESCE(SUM(amount_cents),0) AS s, COUNT(*) AS n FROM earnings_ledger WHERE courier_id = ? AND kind = 'entrega' AND to_char(created_at::timestamptz AT TIME ZONE 'Africa/Maputo', 'YYYY-MM-DD HH24:MI:SS') >= ?",
-    u.id,
-    `${today} 00:00:00`,
-  );
-  const hours = fitsBusinessHours(new Date(), 0, await loadHours(c.env.DB));
+  const db = c.env.DB;
+  const now = new Date();
+  const today = maputoParts(now).date;
+  const [st, docs, earnedToday, schedule] = await Promise.all([
+    courierState(db, u.id),
+    all(db, 'SELECT id, kind, status, vehicle_id, created_at FROM courier_documents WHERE courier_id = ? ORDER BY created_at', u.id),
+    one<{ s: number; n: number }>(
+      db,
+      "SELECT COALESCE(SUM(amount_cents),0) AS s, COUNT(*) AS n FROM earnings_ledger WHERE courier_id = ? AND kind = 'entrega' AND to_char(created_at::timestamptz AT TIME ZONE 'Africa/Maputo', 'YYYY-MM-DD HH24:MI:SS') >= ?",
+      u.id,
+      `${today} 00:00:00`,
+    ),
+    loadHours(db),
+  ]);
+  const hours = fitsBusinessHours(now, 0, schedule);
   return c.json({
     name: u.name,
     is_courier: u.roles.includes('courier'),

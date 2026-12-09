@@ -1,3 +1,19 @@
+@import './fonts/poppins.css';
+
+:root {
+  --photo-hero-cliente: url('/img/hero-cliente.webp');
+  --photo-auth-cliente: url('/img/auth-cliente.webp');
+  --photo-bg-estafeta: url('/img/bg-estafeta.webp');
+  --photo-bg-cliente: url('/img/bg-cliente.webp');
+}
+@media (max-width: 640px) {
+  :root {
+    --photo-hero-cliente: url('./images/hero-cliente-mobile.webp');
+    --photo-auth-cliente: url('./images/auth-cliente-mobile.webp');
+    --photo-bg-estafeta: url('./images/bg-estafeta-mobile.webp');
+  }
+}
+
 /* LevaGo 2.0: cores da marca, iguais às maquetas aprovadas: azul-marinho e laranja. */
 :root {
   --navy: #0d2a4f;
@@ -387,8 +403,8 @@ td input { min-height: 36px; padding: 0.35rem 0.5rem; }
 
 /* Fotos de fundo por área (recortadas, sem o logótipo gravado na imagem; o logótipo vem do SVG). */
 .welcome-cliente, .welcome-estafeta { background-color: var(--navy); background-size: cover; background-position: center 30%; }
-.welcome-cliente { background-image: linear-gradient(180deg, rgb(8 27 51 / 88%) 0%, rgb(8 27 51 / 30%) 32%, rgb(8 27 51 / 15%) 42%, rgb(8 27 51 / 94%) 64%), url('/img/bg-cliente.webp'); }
-.welcome-estafeta { background-image: linear-gradient(180deg, rgb(8 27 51 / 88%) 0%, rgb(8 27 51 / 30%) 32%, rgb(8 27 51 / 20%) 50%, rgb(8 27 51 / 92%) 78%), url('/img/bg-estafeta.webp'); }
+.welcome-cliente { background-image: linear-gradient(180deg, rgb(8 27 51 / 88%) 0%, rgb(8 27 51 / 30%) 32%, rgb(8 27 51 / 15%) 42%, rgb(8 27 51 / 94%) 64%), var(--photo-bg-cliente); }
+.welcome-estafeta { background-image: linear-gradient(180deg, rgb(8 27 51 / 88%) 0%, rgb(8 27 51 / 30%) 32%, rgb(8 27 51 / 20%) 50%, rgb(8 27 51 / 92%) 78%), var(--photo-bg-estafeta); }
 @media (min-width: 900px) {
   .welcome-cliente, .welcome-estafeta { background-position: center 40%; }
   .admin-login-art { align-content: start; padding-top: 4rem; background-color: var(--navy); background-size: cover; background-position: center;
@@ -506,7 +522,7 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem;
   background:
     linear-gradient(180deg, rgb(5 36 65 / 0%) 70%, #052441 100%),
     linear-gradient(90deg, rgb(5 36 65 / 45%) 0%, rgb(5 36 65 / 10%) 50%, rgb(5 36 65 / 0%) 65%),
-    url(/img/hero-cliente.webp) right top / cover no-repeat;
+    var(--photo-hero-cliente) right top / cover no-repeat;
 }
 .wl-inner > * { position: relative; }
 .wl-logo { position: absolute; left: 1.25rem; top: calc(env(safe-area-inset-top) + var(--hw) * 0.06); }
@@ -579,8 +595,8 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem;
 
 /* Fotografia (Entrar) */
 .au-photo .au-head { min-height: calc(min(100vw, 520px) * 0.66); padding-bottom: 2.2rem; display: flex; flex-direction: column; }
-.au-photo .au-head::before { content: ''; position: absolute; inset: 0; background: url(/img/auth-cliente.webp) center top / 100% auto no-repeat, #032a4f; }
-.au-photo.au-estafeta .au-head::before { background: linear-gradient(180deg, rgb(3 42 79 / 55%), rgb(3 42 79 / 20%) 35%, rgb(3 42 79 / 85%)), url(/img/bg-estafeta.webp) center 25% / cover no-repeat; }
+.au-photo .au-head::before { content: ''; position: absolute; inset: 0; background: var(--photo-auth-cliente) center top / 100% auto no-repeat, #032a4f; }
+.au-photo.au-estafeta .au-head::before { background: linear-gradient(180deg, rgb(3 42 79 / 55%), rgb(3 42 79 / 20%) 35%, rgb(3 42 79 / 85%)), var(--photo-bg-estafeta) center 25% / cover no-repeat; }
 .au-photo .au-head::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgb(3 42 79 / 0%) 50%, rgb(3 42 79 / 60%) 85%, #032a4f 100%); }
 .au-photo .au-titles { margin: auto -0.4rem 0 auto; width: 62%; padding-top: 2.5rem; }
 .au-photo .au-titles h1 { font-size: clamp(1.2rem, 5.3vw, 1.9rem); line-height: 1.15; }
@@ -650,9 +666,9 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem;
 @media (min-width: 760px) {
   .au {
     align-items: center; padding: 2.5rem 1rem;
-    background: linear-gradient(180deg, rgb(3 42 79 / 78%), rgb(3 42 79 / 92%)), url(/img/bg-cliente.webp) center / cover fixed no-repeat, #032a4f;
+    background: linear-gradient(180deg, rgb(3 42 79 / 78%), rgb(3 42 79 / 92%)), var(--photo-bg-cliente) center / cover fixed no-repeat, #032a4f;
   }
-  .au.au-estafeta { background: linear-gradient(180deg, rgb(3 42 79 / 78%), rgb(3 42 79 / 92%)), url(/img/bg-estafeta.webp) center / cover fixed no-repeat, #032a4f; }
+  .au.au-estafeta { background: linear-gradient(180deg, rgb(3 42 79 / 78%), rgb(3 42 79 / 92%)), var(--photo-bg-estafeta) center / cover fixed no-repeat, #032a4f; }
   .au-inner { max-width: 480px; min-height: 0; border-radius: 30px; background-color: #032a4f; box-shadow: 0 30px 70px rgb(0 0 0 / 50%), 0 0 0 1px rgb(255 255 255 / 8%); }
   .au-photo .au-head { min-height: 317px; }
   .au-photo .au-titles { width: 66%; }

@@ -117,7 +117,22 @@ export async function testarEcras(ctx) {
     {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
       const page = await context.newPage();
-      await page.goto(SCREEN_ORIGIN + '/', { waitUntil: 'networkidle' });
+      // Os botões de entrada devem funcionar mesmo enquanto os horários e a versão Android estão a carregar.
+      let releaseConfig;
+      const gate = new Promise(resolve => { releaseConfig = resolve; });
+      await page.route('**/v1/config', async route => {
+        await gate;
+        await route.continue();
+      });
+      try {
+        await page.goto(SCREEN_ORIGIN + '/', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('link', { name: 'Entrar', exact: true }).waitFor();
+        ok(await page.getByRole('link', { name: 'Criar conta' }).isVisible(), 'boas-vindas permite entrar e registar antes da resposta da API');
+      } finally {
+        releaseConfig();
+      }
+      await page.waitForLoadState('networkidle');
+      await page.unroute('**/v1/config');
       ok(page.url().endsWith('/cliente/boas-vindas'), 'abrir o site sem sessão vai para a página inicial');
       const body = await page.locator('body').innerText();
       ok(body.includes('Criar conta') && body.includes('Entrar'), 'página inicial mostra Criar conta e Entrar');

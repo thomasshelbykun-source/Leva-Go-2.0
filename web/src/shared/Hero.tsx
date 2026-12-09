@@ -18,7 +18,7 @@ export function HeroSheet({
 }) {
   return (
     <div className={`hs ${compact ? 'hs-compact' : ''}`}>
-      <div className="hs-photo" style={{ backgroundImage: `url(/img/bg-${img}.webp)` }}>
+      <div className="hs-photo" style={{ backgroundImage: `var(--photo-bg-${img})` }}>
         <div className="hs-top">
           {back && (
             <button type="button" className="hs-back" aria-label="Voltar" onClick={() => history.back()}>
