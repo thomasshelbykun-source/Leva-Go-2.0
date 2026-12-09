@@ -27,6 +27,61 @@ function buildAndServe(apiUrl) {
   return new Promise((r) => server.listen(SCREEN_PORT, '127.0.0.1', () => r(server)));
 }
 
+async function testarAberturaDoCheckout(browser, token, ok) {
+  const checkout = 'https://checkout.example.test/plus';
+  const paymentPage = SCREEN_ORIGIN + '/cliente/pagar-plano/plus-checkout-teste';
+  for (const mode of ['imediato','recuperado','atrasado']) {
+    const context = await browser.newContext({viewport:{width:390,height:844}, serviceWorkers:'block'});
+    try {
+      await context.addInitScript(t => localStorage.setItem('levago.cliente.token',t), token);
+      let pending = mode === 'recuperado';
+      let link = null;
+      const intent = () => ({id:'intent-plus-teste',provider:'paysuite',amount_cents:100000,status:'pending',checkout_url:link});
+      let openings = 0;
+      await context.route(checkout, route => {
+        openings++;
+        return route.fulfill({contentType:'text/html', body:'<main>Checkout de teste</main>'});
+      });
+      await context.route('**/v1/config', async route => {
+        const response = await route.fetch();
+        const cfg = await response.json();
+        await route.fulfill({response,json:{...cfg,payment_methods:{paysuite:true}}});
+      });
+      await context.route('**/v1/subscriptions/plus-checkout-teste', route => route.fulfill({
+        json:{status:'pending_payment',price_cents:100000,plan_name:'Plus',payment:pending ? intent() : null},
+      }));
+      await context.route('**/v1/payments/intents', route => {
+        pending = true;
+        if (mode === 'imediato') link = checkout;
+        return route.fulfill({status:link ? 201 : 202,json:intent()});
+      });
+      await context.route('**/v1/payments/intents/intent-plus-teste', route => route.fulfill({json:intent()}));
+      await context.route('**/v1/payments/intents/intent-plus-teste/resume', route => {
+        link = checkout;
+        return route.fulfill({json:{message:'Link disponível.'}});
+      });
+      const page = await context.newPage();
+      await page.goto(paymentPage);
+      if (mode === 'recuperado') {
+        await page.getByRole('button',{name:'Retomar pagamento'}).click();
+      } else {
+        await page.getByRole('button',{name:'Continuar'}).click();
+        if (mode === 'atrasado') {
+          await page.getByRole('button',{name:'Retomar pagamento'}).waitFor();
+          link = checkout;
+        }
+      }
+      await page.waitForURL(checkout,{timeout:12000});
+      await page.getByText('Checkout de teste').waitFor();
+      await page.goBack();
+      await page.getByRole('link',{name:'Abrir pagamento na PaySuite'}).waitFor();
+      ok(openings === 1 && page.url() === paymentPage, 'Plano Plus abre o checkout ' + mode + ' e permite voltar à LevaGo');
+    } finally {
+      await context.close();
+    }
+  }
+}
+
 export async function testarEcras(ctx) {
   const { ok, api, apiOrigin, cli, winner, adminToken, orderId, incidentId, subscriptionId, ticketId, payOrderId } = ctx;
   const server = await buildAndServe(apiOrigin);
@@ -152,6 +207,7 @@ export async function testarEcras(ctx) {
     await screen('cliente', `/cliente/ocorrencias/${incidentId}`, 'A caixa chegou amassada', 'Detalhe da reclamação');
     await screen('cliente', `/cliente/pagar/${payOrderId}`, ['Pagamento', 'Como queres pagar?'], 'Pagamento da encomenda');
 
+    await testarAberturaDoCheckout(browser, cli.token, ok);
     console.log('Pagamento do plano (antes aparecia em branco)');
     await screen('cliente', `/cliente/pagar-plano/${subscriptionId}`, ['Pagamento', 'Plano '], 'Pagamento do plano');
 
