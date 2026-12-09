@@ -91,15 +91,19 @@ createRoot(document.getElementById('root')!).render(
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route path="/" element={<Landing />} />
-          {(['cliente', 'estafeta'] as const).map(area => (
-            <Route key={area} path={area} element={<SessionProvider key={area} app={area} base={`/${area}`}><Outlet /></SessionProvider>}>
-              <Route path="boas-vindas" element={area === 'cliente' ? <Welcome /> : <CourierWelcome />} />
-              <Route path="entrar" element={<Login />} />
-              <Route path="registo" element={<Register />} />
-              <Route path="recuperar" element={<ResetPassword />} />
-              <Route path="*" element={area === 'cliente' ? <ClienteApp /> : <EstafetaApp />} />
-            </Route>
-          ))}
+          {(['cliente', 'estafeta'] as const).map(area => {
+            const app = area === 'cliente' ? <ClienteApp /> : <EstafetaApp />;
+            return (
+              <Route key={area} path={area} element={<SessionProvider key={area} app={area} base={`/${area}`}><Outlet /></SessionProvider>}>
+                <Route path="boas-vindas" element={area === 'cliente' ? <Welcome /> : <CourierWelcome />} />
+                <Route path="entrar" element={<Login />} />
+                <Route path="registo" element={<Register />} />
+                <Route path="recuperar" element={<ResetPassword />} />
+                <Route index element={app} />
+                <Route path="*" element={app} />
+              </Route>
+            );
+          })}
           <Route path="/admin/*" element={<AdminApp />} />
           <Route path="/termos" element={<Legal kind="termos" />} />
           <Route path="/privacidade" element={<Legal kind="privacidade" />} />
