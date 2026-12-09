@@ -88,6 +88,7 @@ async function testarAberturaDoCheckout(browser, token, ok) {
       await page.getByRole('link',{name:'Abrir pagamento na PaySuite'}).waitFor();
       ok(openings === 1 && page.url() === paymentPage, 'Plano Plus abre o checkout ' + mode + ' e permite voltar à LevaGo');
     } finally {
+      await context.unrouteAll({behavior: 'wait'});
       await context.close();
     }
   }
