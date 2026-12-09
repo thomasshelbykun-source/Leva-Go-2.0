@@ -232,6 +232,7 @@ export async function testarEcras(ctx) {
       ok(await page.getByRole('button', { name: 'Financeiro' }).getAttribute('aria-expanded') === 'true', 'grupo da página aberto no computador');
       await page.goto(SCREEN_ORIGIN + '/admin/definicoes?seccao=pagamento-automatico');
       await page.waitForURL('**/admin/paysuite');
+      await page.getByLabel(/Token da API/).waitFor();
       ok(await page.getByLabel(/Token da API/).isVisible(), 'ligação antiga abre a nova área PaySuite');
       const pdf = await page.pdf();
       const upload = async (kind, file) => {
