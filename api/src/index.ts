@@ -131,7 +131,7 @@ app.get('/v1/config', async (c) => {
   return c.json({
     ...envFlags(c.env),
     ...settings,
-    api_revision: 10,
+    api_revision: 11,
     hours,
     open_now: now.ok,
     zones: zones.map((z) => ({ ...z, polygon: parseJson(z.polygon, []) })),
@@ -171,7 +171,7 @@ export async function housekeeping(env: Env) {
   const unpaid = await all<OrderRow>(db, "SELECT * FROM orders WHERE status = 'AGUARDA_PAGAMENTO' AND created_at < ?", cutoff);
   for (const o of unpaid) {
     // Pagamento manual com código de transacção indicado: espera pela confirmação do Admin.
-    const pending = await one(db, "SELECT 1 FROM payment_intents WHERE order_id = ? AND status = 'pending' AND (created_at > ? OR manual_txn_ref IS NOT NULL OR (provider='paysuite' AND provider_ref IS NOT NULL))", o.id, cutoff);
+    const pending = await one(db, "SELECT 1 FROM payment_intents WHERE order_id = ? AND status = 'pending' AND (created_at > ? OR manual_txn_ref IS NOT NULL OR provider='paysuite')", o.id, cutoff);
     if (pending) continue;
     await transition(db, o, 'CANCELADO' as OrderStatus, { id: null, role: 'system' }, { note: 'Pagamento não concluído em 30 minutos', set: { cancel_reason: 'Pagamento não concluído' } });
   }

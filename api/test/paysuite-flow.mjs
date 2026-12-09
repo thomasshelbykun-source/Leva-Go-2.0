@@ -51,6 +51,35 @@ export async function testarPaySuite({ok, api, BASE, register, adminToken, admin
   const plan = await post('/subscriptions',{plan_id:'plano-basico'});
   const resumed = await post('/subscriptions',{plan_id:'plano-basico'});
   ok(plan.status === 201 && resumed.data.id === plan.data.id, 'Reabrir um pacote pendente conserva o mesmo pagamento');
+  // O prestador de teste usa estes dois preços para simular a perda de resposta
+  // depois de abrir o checkout e a falta de ligação antes de o abrir.
+  for (const cents of [31101, 31102]) {
+    const phoneRecovery = '8460' + cents;
+    const account = await register('Teste de recuperação', phoneRecovery);
+    const call = (method, path, body, idem) => api(method,path,{token:account.token,body,idem});
+    const sub = await call('POST','/subscriptions',{plan_id:'plano-basico'});
+    await adminSql(dbUrl, `UPDATE subscriptions SET plan_snapshot=jsonb_set(plan_snapshot::jsonb,'{price_cents}','${cents}')::text WHERE id='${sub.data.id}'`);
+    const input = {subscription_id:sub.data.id,provider:'paysuite',msisdn:phoneRecovery};
+    const initial = await call('POST','/payments/intents',input,'abertura-'+cents);
+    ok(initial.status === 202 && initial.data.status === 'pending' && !initial.data.checkout_url,'abertura incerta devolve a referência do cliente '+cents);
+    const iid = initial.data.id;
+    await adminSql(dbUrl, `UPDATE payment_intents SET created_at='2020-01-01' WHERE id='${iid}'`);
+    const path = '/payments/intents/'+iid;
+    const resume = () => call('POST',path+'/resume',{});
+    ok((await post(path+'/resume',{})).status === 404, 'outro cliente não pode retomar '+cents);
+    if (cents === 31102) {
+      ok((await resume()).status === 503 && !(await call('GET',path)).data.checkout_url,'consulta indisponível conserva a tentativa sem abrir um checkout');
+    }
+    const first = await resume();
+    ok(first.data.message?.includes('procura continua'), 'continua a procurar na página seguinte '+cents);
+    const back = await resume();
+    const recovered = (await call('GET',path)).data;
+    ok(back.status === 200 && recovered.id === iid && recovered.status === 'pending' && recovered.checkout_url?.startsWith('https://checkout.example.test/'), 'recupera o link da mesma tentativa '+cents);
+    ok((await resume()).status === 200 && (await call('GET',path)).data.checkout_url === recovered.checkout_url, 'voltar a carregar mantém o link '+cents);
+    const row = await adminSql(dbUrl, `SELECT (SELECT count(*) FROM payment_intents WHERE subscription_id='${sub.data.id}') AS intents,
+      (SELECT count(*) FROM payment_transactions WHERE intent_id='${iid}') AS charges`);
+    ok(Number(row.rows[0].intents)===1 && Number(row.rows[0].charges)===0,'abrir o link não confirma cobrança '+cents);
+  }
   for (const [key, id] of [['order_id', order.data.id],['subscription_id', plan.data.id]]) {
     const body = {[key]:id, provider:'paysuite', msisdn:phone};
     const intent = await post('/payments/intents', body, 'paysuite-' + key);
