@@ -1,31 +1,88 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CATEGORIES, DOCS, dateTime, lbl, km, mt, PAY_METHOD, SERVICE, STATUS_LABEL, todayMaputo } from '../shared/format';
+import { Icon } from '../shared/brand';
 import { MapView } from '../shared/map';
 import { useSession } from '../shared/session';
 import { Badge, Button, Card, Confirm, ErrorBox, Field, KV, Loaded, Notice, Page, StatusBadge, Timeline, useLoad } from '../shared/ui';
+import { CourierDocuments } from './CourierDocuments';
 import { Bars, download, Stat, Table } from './common';
 
 // ------------------------------------------------------------------ 02 Painel
+type DispatchOrder = { id: string; code: string; status: string; pickup: string; dropoff: string };
+type Dispatch = {
+  totals: { waiting: number; active: number; delivered: number; applications: number; incidents: number };
+  items: DispatchOrder[];
+  alerts: { level: string; link: string; text: string }[];
+};
+
 export function Dashboard() {
+  const { api } = useSession();
+  const queue = useLoad(() => api.get<Dispatch>('/admin/dispatch'), [], 30_000);
+  const [selected, setSelected] = useState<DispatchOrder | null>(null);
+  const [history, setHistory] = useState(false);
+  return <Page title="Operação de hoje" wide className="dispatch-page">
+    <Loaded q={queue}>{({ totals, items, alerts }) => <>
+      <div className="dispatch-stats">
+        <Stat label="Por atribuir" value={totals.waiting} />
+        <Stat label="Em curso" value={totals.active} />
+        <Stat label="Entregues hoje" value={totals.delivered} />
+      </div>
+      <Card className="dispatch-board">
+        <div className="row-between"><h2>Atribuição de entregas</h2><Link to="/admin/encomendas">Ver encomendas <Icon name="chevronRight" size={15} /></Link></div>
+        <Table head={['Encomenda', 'Percurso', 'Estado', 'Acção']} empty="Sem entregas por atribuir ou em curso."
+          rows={items.map(order => [
+            <Link to={`/admin/encomendas/${order.id}`}>{order.code}</Link>,
+            <span>{order.pickup || '—'} → {order.dropoff || '—'}</span>, <StatusBadge status={order.status} label={order.status === 'PENDENTE_ATRIBUICAO' ? 'Por atribuir' : undefined} />,
+            order.status === 'PENDENTE_ATRIBUICAO'
+              ? <Button onClick={() => setSelected(order)}>Atribuir</Button>
+              : <Link to={`/admin/encomendas/${order.id}`}>Ver</Link>,
+          ])} />
+      </Card>
+      <section className="admin-review-links"><h2>A rever</h2>
+        <Link to="/admin/estafetas"><Icon name="userPlus" /><span>Candidaturas pendentes</span><strong>{totals.applications}</strong><Icon name="chevronRight" size={16} /></Link>
+        <Link to="/admin/seguranca"><Icon name="shield" /><span>Ocorrências por resolver</span><strong>{totals.incidents}</strong><Icon name="chevronRight" size={16} /></Link>
+      </section>
+      {alerts.map(alert => <Notice key={alert.link} tone={alert.level === 'critical' ? 'bad' : 'warn'}><Link to={alert.link}>{alert.text}</Link></Notice>)}
+    </>}</Loaded>
+    <details className="admin-history" open={history} onToggle={event => setHistory(event.currentTarget.open)}>
+      <summary>Indicadores por período</summary>{history && <PeriodSummary />}
+    </details>
+    {selected && <AssignOrder key={selected.id} order={selected} onClose={() => setSelected(null)} onAssigned={() => queue.reload(true)} />}
+  </Page>;
+}
+
+type EligibleCourier = { user_id: string; name: string; capacity_kg: number; online: boolean };
+
+function AssignOrder({ order, onClose, onAssigned }: { order: { id: string; code: string }; onClose: () => void; onAssigned: () => Promise<unknown> }) {
+  const { api } = useSession();
+  const eligible = useLoad(() => api.get<EligibleCourier[]>(`/admin/orders/${order.id}/eligible-couriers`), [order.id]);
+  const [courier, setCourier] = useState('');
+  return <Confirm title={`Atribuir encomenda ${order.code}`} reasonLabel="Motivo da atribuição" confirmLabel="Confirmar atribuição"
+    disabled={!courier} onClose={onClose} onConfirm={async reason => {
+      await api.post(`/admin/orders/${order.id}/assign`, { courier_id: courier, reason });
+      await onAssigned();
+      return true;
+    }}>
+    <Loaded q={eligible}>{list => list.length ?
+      <Field label="Estafeta elegível"><select value={courier} onChange={e => setCourier(e.target.value)}>
+        <option value="">Escolha um estafeta</option>
+        {list.map((c, index) => <option key={index} value={c.user_id}>{c.name} · {c.capacity_kg} kg · {c.online ? 'online' : 'offline'}</option>)}
+      </select></Field> : <p>Nenhum estafeta elegível para esta entrega.</p>}</Loaded>
+  </Confirm>;
+}
+
+function PeriodSummary() {
   const { api } = useSession();
   const [from, setFrom] = useState(todayMaputo(-6));
   const [to, setTo] = useState(todayMaputo());
   const q = useLoad(() => api.get(`/admin/dashboard?from=${from}&to=${to}`), [from, to], 60_000);
   return (
-    <Page title="Dashboard" wide actions={<DateRange from={from} to={to} setFrom={setFrom} setTo={setTo} />}>
+    <div className="stack period-summary">
+      <DateRange from={from} to={to} setFrom={setFrom} setTo={setTo} />
       <Loaded q={q}>
         {(d) => (
           <div className="stack">
-            {d.alerts.length > 0 && (
-              <div className="stack">
-                {d.alerts.map((a: any, i: number) => (
-                  <Notice key={i} tone={a.level === 'critical' ? 'bad' : a.level === 'warning' ? 'warn' : 'info'}>
-                    <Link to={a.link}>{a.text}</Link>
-                  </Notice>
-                ))}
-              </div>
-            )}
             <div className="stats">
               <Stat label="Pedidos" value={d.orders?.total ?? 0} />
               <Stat label="Entregues" value={d.orders?.delivered ?? 0} tone="ok" />
@@ -53,7 +110,7 @@ export function Dashboard() {
           </div>
         )}
       </Loaded>
-    </Page>
+    </div>
   );
 }
 
@@ -189,7 +246,7 @@ export function CourierDetail() {
   const [num, setNum] = useState('');
   const [zone, setZone] = useState('');
   return (
-    <Page title="Estafeta" back="/admin/estafetas" wide>
+    <Page title={q.data?.applications.some((app: any) => app.status === 'pending') ? 'Rever candidatura' : 'Estafeta'} back="/admin/estafetas" wide>
       <Loaded q={q}>
         {(d) => {
           const pendingApp = d.applications.find((a: any) => a.status === 'pending');
@@ -197,37 +254,15 @@ export function CourierDetail() {
           const canApprove = appVehicle?.status === 'approved' && appVehicle.missing_docs?.length === 0;
           return (
             <div className="stack">
-              <Notice>O acesso a estes dados e aos documentos fica registado na auditoria.</Notice>
-              <Card>
-                <KV
-                  items={[
-                    ['Nome', d.user.name], ['Telemóvel', d.user.phone], ['Email', d.user.email ?? '—'],
-                    ['Vínculo', lbl(d.profile?.link_type)], ['Estado', lbl(d.profile?.status)], ['Online', d.profile?.is_online ? 'Sim' : 'Não'],
-                    ['Avaliação', d.profile?.rating_avg ? Number(d.profile.rating_avg).toFixed(2) : '—'],
-                  ]}
-                />
-                <div className="row-end wrap">
-                  {d.profile?.status === 'active' && <Button kind="danger" onClick={() => setDlg({ title: 'Suspender estafeta', path: `/admin/couriers/${id}/status`, body: { status: 'suspended' }, danger: true })}>Suspender</Button>}
-                  {d.profile?.status === 'suspended' && <Button onClick={() => setDlg({ title: 'Reactivar estafeta', path: `/admin/couriers/${id}/status`, body: { status: 'active' } })}>Reactivar</Button>}
-                  <Button kind="secondary" onClick={() => setDlg({ title: 'Registar liquidação do saldo pendente', path: '/admin/payouts', body: { courier_id: id } })}>Registar liquidação</Button>
-                </div>
+              <Card className="candidate-intro"><h2>{d.user.name}</h2>
+                <span>{[pendingApp && lbl(pendingApp.link_type), appVehicle && lbl(appVehicle.kind), appVehicle?.plate].filter(Boolean).join(' · ') || lbl(d.profile?.status)}</span>
               </Card>
+              <CourierDocuments documents={d.documents} vehicles={d.vehicles} vehicle={appVehicle}
+                onReview={(doc, status) => setDlg({ title: status === 'approved' ? 'Aprovar documento' : 'Rejeitar documento',
+                  path: `/admin/documents/${doc.id}/review`, body: { status }, danger: status === 'rejected' })} />
               <Card>
-                <h3>Documentos</h3>
-                <Table
-                  head={['Documento', 'Veículo', 'Estado', 'Enviado', '']}
-                  rows={d.documents.map((doc: any) => [
-                    DOCS[doc.kind], doc.vehicle_id ? d.vehicles.find((v: any) => v.id === doc.vehicle_id)?.plate || 'Veículo sem matrícula' : '—', lbl(doc.status), dateTime(doc.created_at),
-                    <span className="row-end">
-                      <button className="link" onClick={() => download(api, `/admin/documents/${doc.id}/file`)}>Ver</button>
-                      <button className="link" onClick={() => setDlg({ title: 'Aprovar documento', path: `/admin/documents/${doc.id}/review`, body: { status: 'approved' } })}>Aprovar</button>
-                      <button className="link danger" onClick={() => setDlg({ title: 'Rejeitar documento', path: `/admin/documents/${doc.id}/review`, body: { status: 'rejected' }, danger: true })}>Rejeitar</button>
-                    </span>,
-                  ])}
-                />
-              </Card>
-              <Card>
-                <h3>Veículos</h3>
+                <div className="row-between"><h2>{d.vehicles.length === 1 ? 'Veículo' : 'Veículos'}</h2>
+                  {appVehicle && <Badge tone={canApprove ? 'ok' : 'muted'}>{appVehicle.missing_docs.length ? 'Aguarda os documentos' : lbl(appVehicle.status)}</Badge>}</div>
                 <Table
                   head={['Tipo', 'Matrícula', 'Capacidade', 'Propriedade', 'Estado', 'Documentos por aprovar', '']}
                   rows={d.vehicles.map((v: any) => [
@@ -241,7 +276,7 @@ export function CourierDetail() {
               </Card>
               {pendingApp && (
                 <Card className="stack">
-                  <h3>Candidatura pendente</h3>
+                  <div className="row-between"><h2>Aprovar candidatura</h2><Badge tone={canApprove ? 'ok' : 'muted'}>{canApprove ? 'Pronta para decisão' : 'Aguarda o veículo'}</Badge></div>
                   <p className="small">{canApprove ? 'Documentos e veículo aprovados. Pode decidir a candidatura.' : 'A aprovação fica disponível depois de aprovar os documentos obrigatórios e o veículo desta candidatura.'}</p>
                   <Field label="Zona de trabalho (opcional)">
                     <select value={zone} onChange={(e) => setZone(e.target.value)}>
@@ -259,6 +294,21 @@ export function CourierDetail() {
                   </div>
                 </Card>
               )}
+              <Notice>O acesso a estes dados e aos documentos fica registado na auditoria.</Notice>
+              <Card>
+                <KV
+                  items={[
+                    ['Nome', d.user.name], ['Telemóvel', d.user.phone], ['Email', d.user.email ?? '—'],
+                    ['Vínculo', lbl(d.profile?.link_type)], ['Estado', lbl(d.profile?.status)], ['Online', d.profile?.is_online ? 'Sim' : 'Não'],
+                    ['Avaliação', d.profile?.rating_avg ? Number(d.profile.rating_avg).toFixed(2) : '—'],
+                  ]}
+                />
+                <div className="row-end wrap">
+                  {d.profile?.status === 'active' && <Button kind="danger" onClick={() => setDlg({ title: 'Suspender estafeta', path: `/admin/couriers/${id}/status`, body: { status: 'suspended' }, danger: true })}>Suspender</Button>}
+                  {d.profile?.status === 'suspended' && <Button onClick={() => setDlg({ title: 'Reactivar estafeta', path: `/admin/couriers/${id}/status`, body: { status: 'active' } })}>Reactivar</Button>}
+                  <Button kind="secondary" onClick={() => setDlg({ title: 'Registar liquidação do saldo pendente', path: '/admin/payouts', body: { courier_id: id } })}>Registar liquidação</Button>
+                </div>
+              </Card>
               <Card>
                 <h3>Contestações de ganhos</h3>
                 <Table
@@ -363,8 +413,7 @@ export function AdminOrderDetail() {
   const { id } = useParams();
   const { api } = useSession();
   const q = useLoad(() => api.get(`/admin/orders/${id}`), [id], 20_000);
-  const eligible = useLoad(() => api.get<any[]>(`/admin/orders/${id}/eligible-couriers`), [id]);
-  const [courier, setCourier] = useState('');
+  const [assign, setAssign] = useState(false);
   const [dlg, setDlg] = useState<{ title: string; path: string; body: Record<string, unknown>; danger?: boolean } | null>(null);
   return (
     <Page title="Encomenda" back="/admin/encomendas" wide>
@@ -421,25 +470,8 @@ export function AdminOrderDetail() {
               {['PENDENTE_ATRIBUICAO', 'ATRIBUIDO', 'ACEITE'].includes(o.status) && (
                 <Card className="stack">
                   <h3>{o.courier ? 'Reatribuir' : 'Atribuir'} estafeta</h3>
-                  <Loaded q={eligible}>
-                    {(list) =>
-                      list.length === 0 ? (
-                        <p className="small">Nenhum estafeta elegível (activo, veículo aprovado com capacidade e sem entrega em curso).</p>
-                      ) : (
-                        <select value={courier} onChange={(e) => setCourier(e.target.value)}>
-                          <option value="">Escolha…</option>
-                          {list.map((c) => (
-                            <option key={c.user_id} value={c.user_id}>
-                              {c.name} · {c.capacity_kg} kg {c.online ? '· online' : '· offline'}
-                            </option>
-                          ))}
-                        </select>
-                      )
-                    }
-                  </Loaded>
-                  <Button disabled={!courier} onClick={() => setDlg({ title: 'Atribuir encomenda', path: `/admin/orders/${id}/assign`, body: { courier_id: courier } })}>
-                    Atribuir
-                  </Button>
+                  <Button onClick={() => setAssign(true)}>{o.courier ? 'Reatribuir' : 'Atribuir'}</Button>
+                  {assign && <AssignOrder order={o} onClose={() => setAssign(false)} onAssigned={() => q.reload(true)} />}
                 </Card>
               )}
               {!['ENTREGUE', 'CANCELADO', 'DEVOLVIDO'].includes(o.status) && (
@@ -478,7 +510,7 @@ export function AdminOrderDetail() {
                 onClose={() => setDlg(null)}
                 onConfirm={async (reason) => {
                   await api.post(dlg.path, { ...dlg.body, reason });
-                  await Promise.all([q.reload(), eligible.reload()]);
+                  await q.reload();
                   return true;
                 }}
               />

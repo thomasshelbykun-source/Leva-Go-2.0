@@ -429,7 +429,7 @@ async function main() {
     if (!workers) await testarPaySuite({ok,api,BASE,register,adminToken,admin2Token,orderBody,A,B});
     if (process.env.E2E_SCREENS !== '0') {
       console.log('Testes de ecrã (browser)');
-      await testarEcras({ ok, api, apiOrigin: `http://127.0.0.1:${PORT}`, cli, winner, adminToken, orderId, ...ids });
+      await testarEcras({ ok, api, apiOrigin: `http://127.0.0.1:${PORT}`, cli, winner, adminToken, bike, reviewVehicleId: retry.data.vehicle_id, orderId, ...ids });
     }
   } catch (e) {
     failures++;

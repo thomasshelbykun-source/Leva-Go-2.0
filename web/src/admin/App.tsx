@@ -1,48 +1,88 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { Avatar, Icon, Logo, type IconName } from '../shared/brand';
 import { ResetPassword } from '../shared/Auth';
 import { RequireAuth, SessionProvider, useSession } from '../shared/session';
 import { Bairros, Pricing, Payments, Reports, Settings, Subscriptions, TicketDetail, Tickets, Zones } from './Business';
+import './admin.css';
+import { PaySuitePage } from './PaySuiteSettings';
 import { Commission } from './Commission';
 import { IncidentDossier, SecurityCenter } from './Security';
 import { AdminOrderDetail, AdminOrders, CourierDetail, Couriers, CustomerDetail, Customers, Dashboard } from './Operations';
 
 const BASE = '/admin';
-const MENU: [string, IconName, string][] = [
-  ['', 'dashboard', 'Dashboard'], ['clientes', 'users', 'Clientes'], ['estafetas', 'scooter', 'Estafetas'], ['encomendas', 'box', 'Encomendas'],
-  ['subscricoes', 'shield', 'Subscrições'], ['pagamentos', 'card', 'Pagamentos'], ['tarifas', 'tag', 'Tarifas'], ['comissao', 'chart', 'Comissão da LevaGo'], ['zonas', 'map', 'Zonas e cobertura'], ['bairros', 'pin', 'Bairros'],
-  ['seguranca', 'shield', 'Segurança e ocorrências'], ['suporte', 'chat', 'Apoio'], ['relatorios', 'chart', 'Relatórios'], ['definicoes', 'gear', 'Definições'],
+type Entry = [string, IconName, string];
+const GROUPS: { name: string; icon: IconName; items: Entry[] }[] = [
+  { name: 'Operações', icon: 'truck', items: [
+    ['encomendas', 'box', 'Encomendas'], ['seguranca', 'shield', 'Segurança e ocorrências'], ['suporte', 'chat', 'Apoio'],
+  ] },
+  { name: 'Pessoas', icon: 'users', items: [
+    ['estafetas', 'scooter', 'Estafetas'], ['clientes', 'users', 'Clientes'],
+  ] },
+  { name: 'Financeiro', icon: 'wallet', items: [
+    ['tarifas', 'tag', 'Tarifas de entrega'], ['comissao', 'coins', 'Comissão da LevaGo'], ['paysuite', 'card', 'PaySuite'],
+    ['pagamentos', 'wallet', 'Pagamentos'], ['subscricoes', 'shield', 'Subscrições'],
+  ] },
+  { name: 'Gestão', icon: 'gear', items: [
+    ['zonas', 'map', 'Zonas e cobertura'], ['bairros', 'pin', 'Bairros'], ['relatorios', 'chart', 'Relatórios'], ['definicoes', 'gear', 'Definições'],
+  ] },
 ];
-
-// No telemóvel, estas secções ficam na barra de baixo; as outras estão no menu.
-const QUICK: [string, IconName, string][] = [
-  ['', 'dashboard', 'Dashboard'], ['encomendas', 'box', 'Encomendas'], ['estafetas', 'scooter', 'Estafetas'], ['clientes', 'users', 'Clientes'],
+const QUICK: Entry[] = [
+  ['', 'home', 'Início'], ['encomendas', 'box', 'Encomendas'], ['estafetas', 'scooter', 'Estafetas'],
 ];
 
 function Shell() {
   const s = useSession();
   const loc = useLocation();
   const [open, setOpen] = useState(false);
+  const section = loc.pathname.split('/')[2] || '';
+  const activeGroup = GROUPS.find(group => group.items.some(([path]) => path === section));
+  const [expanded, setExpanded] = useState(activeGroup?.name);
+  const aside = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => setExpanded(activeGroup?.name), [activeGroup]);
+  useEffect(() => {
+    if (!open) return;
+    aside.current?.querySelector<HTMLButtonElement>('.aside-close')?.focus();
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Tab') return;
+      const items = Array.from(aside.current?.querySelectorAll<HTMLElement>('a,button') ?? []).filter(el => el.offsetParent !== null);
+      const first = items[0], last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    }
+    document.addEventListener('keydown', handleKey);
+    return () => { document.removeEventListener('keydown', handleKey); trigger.current?.focus(); };
+  }, [open]);
+  const showMenu = (button: HTMLButtonElement) => { trigger.current = button; setOpen(true); };
   const role = s.me?.roles.includes('super_admin') ? 'Super administrador' : 'Administrador';
   // Fecha o menu do telemóvel quando a pessoa muda de página.
   useEffect(() => setOpen(false), [loc.pathname]);
   return (
     <div className={`admin-shell ${open ? 'menu-open' : ''}`}>
       {open && <div className="admin-scrim" onClick={() => setOpen(false)} aria-hidden="true" />}
-      <aside id="admin-menu">
+      <aside id="admin-menu" ref={aside} aria-label="Menu administrativo">
         <div className="aside-head">
           <Logo size={26} light />
           <button className="icon-btn aside-close" aria-label="Fechar menu" onClick={() => setOpen(false)}>
             ✕
           </button>
         </div>
-        <nav>
-          {MENU.map(([p, icon, l]) => (
-            <NavLink key={p} to={`${BASE}/${p}`} end={p === ''}>
-              <Icon name={icon} size={19} />
-              {l}
-            </NavLink>
+        <nav aria-label="Secções da administração">
+          <NavLink to={BASE} end onClick={() => setOpen(false)}>
+            <Icon name="dashboard" size={19} /> Visão geral
+          </NavLink>
+          {GROUPS.map((group, index) => (
+            <div className="admin-group" key={group.name}>
+              <button type="button" className={group === activeGroup ? 'current' : ''} aria-expanded={expanded === group.name}
+                aria-controls={`admin-group-${index}`} onClick={() => setExpanded(expanded === group.name ? undefined : group.name)}>
+                <Icon name={group.icon} size={19} /><span>{group.name}</span><Icon name="chevronRight" size={15} />
+              </button>
+              <div id={`admin-group-${index}`} hidden={expanded !== group.name}>
+                {group.items.map(([path, , label]) => <NavLink key={path} to={`${BASE}/${path}`} onClick={() => setOpen(false)}>{label}</NavLink>)}
+              </div>
+            </div>
           ))}
         </nav>
         <button className="aside-out" onClick={() => s.signOut()}>
@@ -51,10 +91,10 @@ function Shell() {
       </aside>
       <div className="admin-main">
         <header className="admin-top">
-          <button className="icon-btn admin-burger" aria-label="Abrir menu" aria-controls="admin-menu" aria-expanded={open} onClick={() => setOpen(true)}>
+          <button className="icon-btn admin-burger" aria-label="Abrir menu" aria-controls="admin-menu" aria-expanded={open} onClick={event => showMenu(event.currentTarget)}>
             <Icon name="menu" />
           </button>
-          <span className="admin-top-title">Painel administrativo</span>
+          <span className="admin-top-title">Administração <Icon name="chevronRight" size={14} /> <strong>{activeGroup?.name ?? 'Visão geral'}</strong></span>
           <div className="admin-user">
             <Avatar name={s.me?.name} />
             <div>
@@ -74,7 +114,7 @@ function Shell() {
             {l}
           </NavLink>
         ))}
-        <button type="button" onClick={() => setOpen(true)}>
+        <button type="button" aria-controls="admin-menu" aria-expanded={open} className={open || (section && !QUICK.some(([path]) => path === section)) ? 'current' : ''} onClick={event => showMenu(event.currentTarget)}>
           <Icon name="menu" />
           Mais
         </button>
@@ -106,6 +146,7 @@ export default function AdminApp() {
           <Route path="subscricoes" element={<Subscriptions />} />
           <Route path="pagamentos" element={<Payments />} />
           <Route path="tarifas" element={<Pricing />} />
+          <Route path="paysuite" element={<PaySuitePage />} />
           <Route path="comissao" element={<Commission />} />
           <Route path="zonas" element={<Zones />} />
           <Route path="bairros" element={<Bairros />} />

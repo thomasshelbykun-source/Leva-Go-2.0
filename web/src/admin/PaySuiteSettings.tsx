@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useSession } from '../shared/session';
-import { Badge, Button, Card, ErrorBox, Field, Loaded, Notice, useAction, useLoad } from '../shared/ui';
+import { Badge, Button, Card, ErrorBox, Field, Loaded, Notice, Page, useAction, useLoad } from '../shared/ui';
 
 type Status = {version: number; enabled: boolean; ready: boolean; token_set: boolean; webhook_set: boolean; webhook_url: string};
 
-export function PaySuiteSettings() {
+export function PaySuitePage() {
   const { api } = useSession();
   const q = useLoad(() => api.get<Status>('/admin/settings/paysuite'), []);
-  return <Loaded q={q}>{current => <GatewayForm current={current} onSaved={q.setData} />}</Loaded>;
+  return <Page title="PaySuite"><Loaded q={q}>{current => <GatewayForm current={current} onSaved={q.setData} />}</Loaded></Page>;
 }
 
 function GatewayForm({ current, onSaved }: {current: Status; onSaved: (value: Status) => void}) {
@@ -22,7 +22,7 @@ function GatewayForm({ current, onSaved }: {current: Status; onSaved: (value: St
   const changed = enabled !== current.enabled || token.trim() || webhook.trim();
 
   return <Card className="stack">
-    <div className="row-between"><h3>PaySuite</h3><Badge tone={current.ready ? 'ok' : 'warn'}>{current.ready ? 'Ligada' : 'Desligada'}</Badge></div>
+    <div className="row-between"><h3>Credenciais e ligação</h3><Badge tone={current.ready ? 'ok' : 'warn'}>{current.ready ? 'Ligada' : 'Desligada'}</Badge></div>
     <p>O cliente paga a entrega ou o pacote na página da PaySuite.</p>
     <label><input type="checkbox" checked={enabled} disabled={!editable || save.busy} onChange={e => { setEnabled(e.target.checked); setMessage(''); }} /> Ligar PaySuite</label>
     <Field label="Token da API" hint={current.token_set ? 'Gravado. Preencha apenas para substituir.' : 'Vazio. Na PaySuite, abra Settings → API Access.'}>
