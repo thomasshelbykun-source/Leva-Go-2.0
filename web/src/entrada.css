@@ -80,6 +80,9 @@ p { margin: 0; }
     linear-gradient(90deg, rgb(5 36 65 / 45%) 0%, rgb(5 36 65 / 10%) 50%, rgb(5 36 65 / 0%) 65%),
     var(--welcome-photo) right top / cover no-repeat;
 }
+@media (max-width: 640px) {
+  .wl-inner::before { --welcome-photo: url(/img/hero-cliente-768.webp); }
+}
 @media (max-resolution: 1.25dppx) {
   .wl-inner::before { --welcome-photo: url(/img/hero-cliente-560.webp); }
 }
