@@ -1,5 +1,5 @@
 import { paySuiteAdminStatus, paySuiteConfig, sealPaySuite } from '../lib/paysuite-config.js';
-import type { Stmt } from '../lib/db.js';
+import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
 import { roadRoute } from '../lib/adapters.js';
 import { all, bad, conflict, files, forbidden, getSetting, need, normalizePhone, notFound, nowIso, one, parseJson, run, uuid, v, type AuthUser, type Ctx, type Env, type Vars } from '../lib/core.js';
@@ -30,6 +30,45 @@ const csv = (rows: Record<string, unknown>[]) => {
 const maskPhone = (p: string) => (p ? `${p.slice(0, 7)}•••${p.slice(-2)}` : '');
 
 // ------------------------------------------------------------------ 02 Dashboard
+async function operationalAlerts(db: Db) {
+  const [waiting, failed, refunds, slaLate, pricing] = await Promise.all([
+      one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM orders WHERE status = 'PENDENTE_ATRIBUICAO' AND (scheduled_at IS NULL OR scheduled_at <= ?) AND created_at < ?", nowIso(), new Date(Date.now() - 15 * 60_000).toISOString()),
+      one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM orders WHERE status = 'FALHA_ENTREGA'"),
+      one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM refunds WHERE status = 'requested'"),
+      one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM support_tickets WHERE status IN ('aberto','em_curso') AND sla_due_at < ?", nowIso()),
+      one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM pricing_versions WHERE status = 'published'"),
+  ]);
+  const list: { level: string; text: string; link: string }[] = [];
+  if (waiting?.n) list.push({ level: 'warning', text: `${waiting.n} pedido(s) há mais de 15 min sem estafeta`, link: '/admin/encomendas?status=PENDENTE_ATRIBUICAO' });
+  if (failed?.n) list.push({ level: 'critical', text: `${failed.n} entrega(s) com falha por resolver`, link: '/admin/encomendas?status=FALHA_ENTREGA' });
+  if (refunds?.n) list.push({ level: 'warning', text: `${refunds.n} reembolso(s) à espera de aprovação`, link: '/admin/pagamentos' });
+  if (slaLate?.n) list.push({ level: 'warning', text: `${slaLate.n} caso(s) de apoio fora do prazo`, link: '/admin/suporte' });
+  if (!pricing?.n) list.push({ level: 'critical', text: 'Sem tabela de preços publicada: não é possível cotar.', link: '/admin/tarifas' });
+  return list;
+}
+
+r.get('/dispatch', async (c) => {
+  admin(c);
+  const db = c.env.DB;
+  const active = "'ATRIBUIDO','ACEITE','RECOLHA_BLOQUEADA','RECOLHIDO','EM_TRANSPORTE'";
+  const today = new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 10);
+  const start = new Date(today + 'T00:00:00+02:00');
+  const end = new Date(start.getTime() + 86400_000);
+  const [totals, items, alerts] = await Promise.all([
+    one(db, `SELECT count(*) FILTER (WHERE status='PENDENTE_ATRIBUICAO')::int AS waiting,
+      count(*) FILTER (WHERE status IN (${active}))::int AS active,
+      (SELECT count(DISTINCT order_id)::int FROM order_events WHERE to_status='ENTREGUE' AND created_at >= ? AND created_at < ?) AS delivered,
+      (SELECT count(*)::int FROM courier_applications WHERE status='pending') AS applications,
+      (SELECT count(*)::int FROM incidents WHERE status <> 'resolvida') AS incidents FROM orders`, start.toISOString(), end.toISOString()),
+    all(db, `SELECT id, code, status, pickup_snapshot::jsonb->>'text' AS pickup, dropoff_snapshot::jsonb->>'text' AS dropoff
+      FROM orders WHERE status IN ('PENDENTE_ATRIBUICAO',${active})
+      ORDER BY CASE WHEN status='PENDENTE_ATRIBUICAO' THEN 0 ELSE 1 END,
+        CASE WHEN status='PENDENTE_ATRIBUICAO' THEN COALESCE(scheduled_at,created_at) END, updated_at DESC, id LIMIT 6`),
+    operationalAlerts(db),
+  ]);
+  return c.json({ totals, items, alerts });
+});
+
 r.get('/dashboard', async (c) => {
   admin(c);
   const from = c.req.query('from') ?? new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
@@ -59,21 +98,9 @@ r.get('/dashboard', async (c) => {
          FROM orders WHERE created_at BETWEEN ? AND ? GROUP BY day ORDER BY day`,
       ...range,
     ),
-    Promise.all([
-      one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM orders WHERE status = 'PENDENTE_ATRIBUICAO' AND (scheduled_at IS NULL OR scheduled_at <= ?) AND created_at < ?", nowIso(), new Date(Date.now() - 15 * 60_000).toISOString()),
-      one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM orders WHERE status = 'FALHA_ENTREGA'"),
-      one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM refunds WHERE status = 'requested'"),
-      one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM support_tickets WHERE status IN ('aberto','em_curso') AND sla_due_at < ?", nowIso()),
-      one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM pricing_versions WHERE status = 'published'"),
-    ]),
+    operationalAlerts(db),
   ]);
-  const [waiting, failed, refunds, slaLate, pricing] = alerts;
-  const list: { level: string; text: string; link: string }[] = [];
-  if (waiting?.n) list.push({ level: 'warning', text: `${waiting.n} pedido(s) há mais de 15 min sem estafeta`, link: '/admin/encomendas?status=PENDENTE_ATRIBUICAO' });
-  if (failed?.n) list.push({ level: 'critical', text: `${failed.n} entrega(s) com falha por resolver`, link: '/admin/encomendas?status=FALHA_ENTREGA' });
-  if (refunds?.n) list.push({ level: 'warning', text: `${refunds.n} reembolso(s) à espera de aprovação`, link: '/admin/pagamentos' });
-  if (slaLate?.n) list.push({ level: 'warning', text: `${slaLate.n} caso(s) de apoio fora do prazo`, link: '/admin/suporte' });
-  if (!pricing?.n) list.push({ level: 'critical', text: 'Sem tabela de preços publicada: não é possível cotar.', link: '/admin/tarifas' });
+  const list = alerts;
   if (couriers?.pending) list.push({ level: 'info', text: `${couriers.pending} candidatura(s) de estafeta por rever`, link: '/admin/estafetas' });
   return c.json({ from, to, orders, by_status: byStatus, revenue, couriers, series, alerts: list });
 });

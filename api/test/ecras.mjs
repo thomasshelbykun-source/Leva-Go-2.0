@@ -10,7 +10,7 @@ import { extname, join, resolve } from 'node:path';
 
 export const SCREEN_PORT = 8798;
 export const SCREEN_ORIGIN = `http://127.0.0.1:${SCREEN_PORT}`;
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
 
 /** Compila a app web a apontar para a API do teste e serve-a com recurso a index.html (SPA). */
 function buildAndServe(apiUrl) {
@@ -210,7 +210,65 @@ export async function testarEcras(ctx) {
     await screen('estafeta', '/estafeta/apoio', 'Apoio', 'Apoio do estafeta');
 
     console.log('Ecrãs do Admin');
-    await screen('admin', '/admin', 'Painel', 'Painel');
+    await screen('admin', '/admin', ['Operação de hoje', 'Atribuição de entregas', 'Candidaturas pendentes'], 'Painel');
+    {
+      const { page, context } = await open('admin', '/admin');
+      const pending = page.locator('.dispatch-board tr').filter({ has: page.getByRole('button', { name: 'Atribuir', exact: true }) }).first();
+      const orderLink = await pending.getByRole('link').getAttribute('href');
+      await pending.getByRole('button', { name: 'Atribuir' }).click();
+      const confirm = page.getByRole('button', { name: 'Confirmar atribuição' });
+      ok(await confirm.isDisabled(), 'atribuição aguarda estafeta e motivo');
+      await page.getByLabel('Estafeta elegível').selectOption({ index: 1 });
+      await page.getByLabel('Motivo da atribuição').fill('Distribuição de teste');
+      await confirm.click();
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      ok((await api('GET', orderLink.replace('/encomendas/', '/orders/'), { token: adminToken })).data.status === 'ATRIBUIDO', 'atribuição na fila actualiza a encomenda');
+      await page.getByRole('button', { name: 'Mais', exact: true }).click();
+      await page.getByRole('button', { name: 'Financeiro' }).click();
+      await page.getByRole('link', { name: 'Comissão da LevaGo', exact: true }).click();
+      await page.getByRole('heading', { name: 'Simular uma entrega' }).waitFor();
+      ok(await page.getByRole('heading', { name: 'Simular uma entrega' }).isVisible(), 'menu móvel abre o simulador de comissão');
+      await page.setViewportSize({ width: 1366, height: 768 });
+      ok(await page.getByRole('button', { name: 'Financeiro' }).getAttribute('aria-expanded') === 'true', 'grupo da página aberto no computador');
+      await page.goto(SCREEN_ORIGIN + '/admin/definicoes?seccao=pagamento-automatico');
+      await page.waitForURL('**/admin/paysuite');
+      await page.getByLabel(/Token da API/).waitFor();
+      ok(await page.getByLabel(/Token da API/).isVisible(), 'ligação antiga abre a nova área PaySuite');
+      const pdf = await page.pdf();
+      const upload = async (kind, file) => {
+        const form = new FormData();
+        form.set('kind', kind);
+        form.set('file', new Blob([file], { type: 'application/pdf' }), 'documento-teste.pdf');
+        if (kind === 'livrete') form.set('vehicle_id', ctx.reviewVehicleId);
+        return (await api('POST', '/courier/documents', { token: ctx.bike.token, form })).data.id;
+      };
+      const carta = await upload('carta_conducao', pdf);
+      await api('POST', `/admin/documents/${carta}/review`, { token: adminToken, body: { status: 'approved', reason: 'Documento de teste' } });
+      await upload('livrete', pdf);
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.goto(SCREEN_ORIGIN + '/admin/estafetas/' + ctx.bike.user.id);
+      await page.getByText('3 de 4 aprovados').waitFor();
+      const decision = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Aprovar candidatura' }) }).getByRole('button', { name: 'Aprovar', exact: true });
+      ok(await decision.isDisabled(), 'candidatura aguarda os documentos do veículo certo');
+      await page.getByRole('button', { name: 'Rever Livrete' }).click();
+      await page.waitForFunction(() => document.querySelector('.pdf-sheet canvas')?.width > 300 && !document.querySelector('.pdf-sheet p'));
+      await page.getByRole('button', { name: 'Aprovar documento' }).click();
+      await page.getByLabel('Motivo (fica na auditoria)').fill('Livrete de teste conferido');
+      await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+      await page.getByText('4 de 4 aprovados').waitFor();
+      ok(await decision.isDisabled(), 'quatro documentos aprovados ainda exigem vistoria do veículo');
+      const motor = page.locator('tr').filter({ hasText: 'TESTE-2' });
+      await motor.getByRole('button', { name: 'Aprovar', exact: true }).click();
+      await page.getByLabel('Motivo (fica na auditoria)').fill('Vistoria de teste concluída');
+      await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+      await page.getByText('Pronta para decisão').waitFor();
+      await decision.click();
+      await page.getByLabel('Motivo (fica na auditoria)').fill('Candidatura de teste conferida');
+      await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+      await page.getByRole('heading', { name: 'Estafeta', exact: true }).waitFor();
+      ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'revisão de candidatura cabe em 360 px');
+      await context.close();
+    }
     await screen('admin', '/admin/bairros', ['Bairros', 'Adicionar bairro', 'Icídua'], 'Bairros');
     {
       const { page, errors, context } = await open('admin', '/admin/bairros');

@@ -82,7 +82,7 @@ export function Card({ children, className = '', onClick }: { children: ReactNod
 
 export function Button({ children, kind = 'primary', busy, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'primary' | 'secondary' | 'danger' | 'ghost'; busy?: boolean }) {
   return (
-    <button className={`btn btn-${kind}`} disabled={busy || rest.disabled} {...rest}>
+    <button className={`btn btn-${kind}`} {...rest} disabled={busy || rest.disabled}>
       {busy ? 'Aguarde…' : children}
     </button>
   );
@@ -198,9 +198,9 @@ export function Tabs<T extends string>({ value, onChange, options }: { value: T;
 
 /** Janela de confirmação. Com `reasonLabel`, exige um motivo (acções administrativas auditadas). */
 export function Confirm({
-  title, text, reasonLabel, confirmLabel = 'Confirmar', danger, onConfirm, onClose, children,
+  title, text, reasonLabel, confirmLabel = 'Confirmar', danger, disabled, onConfirm, onClose, children,
 }: {
-  title: string; text?: string; reasonLabel?: string; confirmLabel?: string; danger?: boolean;
+  title: string; text?: string; reasonLabel?: string; confirmLabel?: string; danger?: boolean; disabled?: boolean;
   onConfirm: (reason: string) => Promise<unknown>; onClose: () => void; children?: ReactNode;
 }) {
   const [reason, setReason] = useState('');
@@ -224,7 +224,7 @@ export function Confirm({
           <Button
             kind={danger ? 'danger' : 'primary'}
             busy={a.busy}
-            disabled={!!reasonLabel && reason.trim().length < 3}
+            disabled={disabled || (!!reasonLabel && reason.trim().length < 3)}
             onClick={async () => {
               const ok = await a.run(() => onConfirm(reason.trim()));
               if (ok !== undefined) onClose();
