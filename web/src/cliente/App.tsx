@@ -5,7 +5,7 @@ import { RequireAuth, SessionProvider } from '../shared/session';
 import { Navigate } from 'react-router-dom';
 import { NewOrder } from './NewOrder';
 import { Payment } from './Payment';
-import { Home, Notifications, Orders, Plans, Profile, Support, Welcome } from './Screens';
+import { Home, Notifications, Orders, Plans, Profile, Support } from './Screens';
 import { Receipt, Track } from './Track';
 import { IncidentDetail, MyIncidents } from './Incidents';
 
@@ -42,7 +42,6 @@ export default function ClienteApp() {
   return (
     <SessionProvider app="cliente" base={BASE}>
       <Routes>
-        <Route path="boas-vindas" element={<Welcome />} />
         <Route path="entrar" element={<Login />} />
         <Route path="registo" element={<Register />} />
         <Route path="recuperar" element={<ResetPassword />} />

@@ -1,3 +1,5 @@
+import { Welcome } from './cliente/Welcome';
+import { SessionProvider } from './shared/session';
 import { Legal } from './shared/Legal';
 import { IN_APP } from './shared/inapp';
 import { Component, lazy, StrictMode, Suspense, type ComponentType, type ReactNode, useEffect } from 'react';
@@ -84,6 +86,7 @@ createRoot(document.getElementById('root')!).render(
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route path="/" element={<Landing />} />
+          <Route path="/cliente/boas-vindas" element={<SessionProvider app="cliente" base="/cliente"><Welcome /></SessionProvider>} />
           <Route path="/cliente/*" element={<ClienteApp />} />
           <Route path="/estafeta/*" element={<EstafetaApp />} />
           <Route path="/admin/*" element={<AdminApp />} />

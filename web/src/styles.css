@@ -503,10 +503,14 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem;
 }
 .wl-inner::before {
   content: ''; position: absolute; left: 0; right: 0; top: 0; height: var(--hero); pointer-events: none;
+  --welcome-photo: url(/img/hero-cliente.webp);
   background:
     linear-gradient(180deg, rgb(5 36 65 / 0%) 70%, #052441 100%),
     linear-gradient(90deg, rgb(5 36 65 / 45%) 0%, rgb(5 36 65 / 10%) 50%, rgb(5 36 65 / 0%) 65%),
-    url(/img/hero-cliente.webp) right top / cover no-repeat;
+    var(--welcome-photo) right top / cover no-repeat;
+}
+@media (max-resolution: 1.25dppx) {
+  .wl-inner::before { --welcome-photo: url(/img/hero-cliente-560.webp); }
 }
 .wl-inner > * { position: relative; }
 .wl-logo { position: absolute; left: 1.25rem; top: calc(env(safe-area-inset-top) + var(--hw) * 0.06); }
