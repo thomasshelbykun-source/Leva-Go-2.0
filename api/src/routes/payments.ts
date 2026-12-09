@@ -1,8 +1,8 @@
 import { paySuiteConfig } from '../lib/paysuite-config.js';
-import { paymentReference, verifiedEvent } from '../lib/paysuite.js';
+import { createCheckout, locateCheckout, paymentReference, verifiedEvent, type Checkout } from '../lib/paysuite.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
-import { all, ApiError, bad, forbidden, isProd, need, notFound, nowIso, one, parseJson, run, uuid, v, type Env, type Vars } from '../lib/core.js';
+import { all, ApiError, bad, conflict, forbidden, isProd, need, notFound, nowIso, one, parseJson, run, uuid, v, type Env, type Vars } from '../lib/core.js';
 import { hmacSha256, timingSafeEqual } from '../lib/crypto.js';
 import { notifyStmt, rateLimit, requireRole } from '../lib/services.js';
 
@@ -85,9 +85,14 @@ export async function applyPaymentEvent(db: Db, ev: ProviderEvent, raw: string) 
   return {status:ev.status};
 }
 
-type PendingCheckout = { id: string; provider_ref: string };
+type PendingCheckout = { id: string; provider_ref: string | null };
 
 async function reconcileCheckout(env: Env, intent: PendingCheckout) {
+  if (!intent.provider_ref) {
+    const located = await locateCheckout(env, intent.id);
+    if (!located.found || !located.event) return {status:'pending'};
+    return applyPaymentEvent(env.DB, located.event, JSON.stringify(located.event));
+  }
   const event = await verifiedEvent(env, intent.provider_ref, paymentReference(intent.id), true);
   return event ? applyPaymentEvent(env.DB, event, JSON.stringify(event)) : {status: 'pending'};
 }
@@ -96,7 +101,7 @@ async function reconcileCheckout(env: Env, intent: PendingCheckout) {
 // na base evita repetir consultas em vários telemóveis e instâncias do Pages.
 export async function refreshPaySuite(env: Env, intent: PendingCheckout, cutoff: string) {
   const claimed = await run(env.DB, `UPDATE payment_intents SET updated_at=?
-    WHERE id=? AND provider='paysuite' AND status='pending' AND provider_ref=? AND updated_at<=?`,
+    WHERE id=? AND provider='paysuite' AND status='pending' AND provider_ref IS NOT DISTINCT FROM ? AND updated_at<=?`,
     nowIso(), intent.id, intent.provider_ref, cutoff);
   if (!claimed.meta.changes) return;
   try {
@@ -109,7 +114,7 @@ export async function refreshPaySuite(env: Env, intent: PendingCheckout, cutoff:
 export async function refreshPendingPaySuite(env: Env) {
   const cutoff = new Date(Date.now() - 60_000).toISOString();
   const pending = await all<PendingCheckout>(env.DB, `SELECT id, provider_ref FROM payment_intents
-    WHERE provider='paysuite' AND status='pending' AND provider_ref IS NOT NULL AND updated_at<=?
+    WHERE provider='paysuite' AND status='pending' AND updated_at<=?
     ORDER BY updated_at, id LIMIT 3`, cutoff);
   await Promise.all(pending.map(intent => refreshPaySuite(env, intent, cutoff)));
 }
@@ -168,9 +173,44 @@ r.post('/intents/:id/check', async (c) => {
     c.env.DB, "SELECT id,status,provider_ref FROM payment_intents WHERE id=? AND customer_id=? AND provider='paysuite'",
     c.req.param('id'), u.id);
   if (!intent) throw notFound();
-  if (intent.status !== 'pending' || !intent.provider_ref) return c.json({status: intent.status});
+  if (intent.status !== 'pending') return c.json({status: intent.status});
   await rateLimit(c.env.DB, `paysuite-check:${intent.id}`, 4, 1);
   return c.json(await reconcileCheckout(c.env, {id: intent.id, provider_ref: intent.provider_ref}));
+});
+
+// Só uma acção expressa do cliente pode voltar a pedir a abertura de um checkout.
+r.post('/intents/:id/resume', async (c) => {
+  const u = requireRole(c, 'customer');
+  const db = c.env.DB;
+  const intent = await one<Checkout & PendingCheckout & {status:string; checkout_url:string | null; paysuite_version:number | null}>(db,
+    "SELECT * FROM payment_intents WHERE id=? AND customer_id=? AND provider='paysuite'", c.req.param('id'), u.id);
+  if (!intent) throw notFound();
+  if (intent.status !== 'pending' || intent.checkout_url) return c.json({status:intent.status});
+  await rateLimit(db, `paysuite-resume:${intent.id}`, 4, 1);
+  if (intent.provider_ref) {
+    await reconcileCheckout(c.env, intent);
+    return c.json({message:'Consulta concluída. Se o link continuar indisponível, contacta o apoio com a tua referência.'});
+  }
+  const located = await locateCheckout(c.env, intent.id);
+  if (located.found) {
+    if (located.event) await applyPaymentEvent(db, located.event, JSON.stringify(located.event));
+    return c.json({message:'Pagamento localizado na PaySuite.'});
+  }
+  if (located.more) return c.json({message:'A procura continua. Podes voltar a consultar esta referência.'});
+  const [original, current] = await Promise.all([paySuiteConfig(c.env, intent.paysuite_version ?? 1), paySuiteConfig(c.env)]);
+  if (!current.ready || !original.token || original.token !== current.token) {
+    throw conflict('paysuite_conta', 'O apoio precisa de conferir esta referência com a conta que abriu o pagamento.');
+  }
+  const payable = await one(db, `SELECT id FROM payment_intents p WHERE id=? AND status='pending' AND provider_ref IS NULL
+    AND created_at<=? AND (EXISTS (SELECT 1 FROM orders WHERE id=p.order_id AND status='AGUARDA_PAGAMENTO')
+      OR EXISTS (SELECT 1 FROM subscriptions WHERE id=p.subscription_id AND status='pending_payment'))`,
+    intent.id, new Date(Date.now() - 15_000).toISOString());
+  if (!payable) return c.json({message:'Actualiza o estado do pedido dentro de instantes.'});
+  await rateLimit(db, `paysuite-reopen:${intent.id}`, 1, 1);
+  // A PaySuite exige uma referência única por conta. Conservamos a chave e a
+  // referência originais mesmo quando a resposta HTTP da criação se perdeu.
+  const link = await createCheckout(c.env, intent, original.token, true);
+  return c.json({message:link ? 'O link de pagamento está disponível.' : 'A PaySuite ainda não devolveu o link. A referência foi conservada.'});
 });
 
 /**

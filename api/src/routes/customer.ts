@@ -661,7 +661,7 @@ r.post('/payments/intents', async (c) => {
       id,u.id,b.order_id ?? null,b.subscription_id ?? null,amount,msisdn,idem,gateway.row.version);
     if (!inserted.meta.changes) throw conflict('pagamento_em_curso','Retoma o pagamento já iniciado.');
     const checkout_url = await createCheckout(c.env,{id,amount_cents:amount,order_id:b.order_id ?? null,subscription_id:b.subscription_id ?? null}, gateway.token);
-    return c.json({id,provider:b.provider,status:'pending',amount_cents:amount,checkout_url},201);
+    return c.json({id,provider:b.provider,status:'pending',amount_cents:amount,checkout_url},checkout_url ? 201 : 202);
   }
   const charge = await startCharge(c.env, b.provider, { id, amount_cents: amount, msisdn });
   if (!reference) reference = charge.provider_ref;
@@ -684,7 +684,7 @@ r.get('/payments/intents/:id', async (c) => {
   );
   let pi = await readIntent();
   if (!pi) throw notFound();
-  if (pi.provider === 'paysuite' && pi.status === 'pending' && pi.provider_ref) {
+  if (pi.provider === 'paysuite' && pi.status === 'pending') {
     const cutoff = new Date(Date.now() - 30_000).toISOString();
     if (pi.updated_at <= cutoff) {
       await refreshPaySuite(c.env, pi, cutoff);

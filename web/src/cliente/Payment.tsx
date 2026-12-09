@@ -90,6 +90,7 @@ export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
   const [msisdn, setMsisdn] = useState(me?.phone?.replace('+258', '') ?? '');
   const [idem, setIdem] = useState(newIdempotencyKey);
   const [txn, setTxn] = useState('');
+  const [recoveryMessage, setRecoveryMessage] = useState('');
   const a = useAction();
 
   const pendingId = intent?.status === 'pending' ? intent.id : null;
@@ -130,6 +131,16 @@ export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
     const r = await a.run(() => api.post<Intent>('/payments/intents', { [kind === 'order' ? 'order_id' : 'subscription_id']: id, provider, msisdn }, idem));
     if (r) setIntent(r);
     else void target.reload(true);
+  };
+
+  const resumeCheckout = async () => {
+    if (!intent) return;
+    setRecoveryMessage('');
+    await a.run(async () => {
+      const result = await api.post<{message?:string}>(`/payments/intents/${intent.id}/resume`, {});
+      setIntent(await api.get<Intent>(`/payments/intents/${intent.id}`));
+      setRecoveryMessage(result.message ?? '');
+    });
   };
 
   const sendRef = () =>
@@ -223,12 +234,19 @@ export function Payment({ kind }: { kind: 'order' | 'subscription' }) {
 
             {intent?.status === 'pending' && !intent.manual && (
               <Card className="stack center">
-                <div className="spinner" />
-                <h3>A aguardar confirmação</h3>
-                <p>Pagamento de {mt(intent.amount_cents)}.{intent.provider === 'paysuite' && ' Ao voltares da PaySuite, esta página verifica o estado automaticamente.'}</p>
+                {intent.provider === 'paysuite' && !intent.checkout_url
+                  ? <h3>Link de pagamento indisponível</h3>
+                  : <><div className="spinner" /><h3>A aguardar confirmação</h3></>}
+                <p>Pagamento de {mt(intent.amount_cents)}.{intent.provider === 'paysuite' && intent.checkout_url && ' Ao voltares da PaySuite, esta página verifica o estado automaticamente.'}</p>
                 {intent.provider === 'paysuite' && (intent.checkout_url
                   ? <a className="btn btn-primary" href={intent.checkout_url}>Abrir pagamento na PaySuite</a>
-                  : <Notice>Estamos a confirmar a abertura do pagamento. Se a espera continuar, contacta o Apoio com a referência {intent.id}.</Notice>)}
+                  : <>
+                    <p>A LevaGo vai procurar o pagamento na PaySuite. Podes retomar esta tentativa com a mesma referência.</p>
+                    <Button busy={a.busy} onClick={resumeCheckout}>Retomar pagamento</Button>
+                    {recoveryMessage && <p role="status">{recoveryMessage}</p>}
+                    <p>Referência para o apoio: {intent.id}</p>
+                    <a className="link" href="https://wa.me/258842770696">Contactar o apoio pelo WhatsApp</a>
+                  </>)}
                 {intent.provider === 'paysuite' && intent.checkout_url && (
                   <Button busy={a.busy} onClick={() => a.run(async () => {
                     await api.post(`/payments/intents/${intent.id}/check`, {});
