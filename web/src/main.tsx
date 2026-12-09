@@ -1,12 +1,13 @@
-import { Welcome } from './cliente/Welcome';
-import { SessionProvider } from './shared/session';
 import { Legal } from './shared/Legal';
 import { IN_APP } from './shared/inapp';
 import { Component, lazy, StrictMode, Suspense, type ComponentType, type ReactNode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { appOfPath, getToken, lastPlace, rememberPlace } from './shared/api';
 import { Loading } from './shared/ui';
+import { SessionProvider } from './shared/session';
+import { Welcome } from './cliente/Welcome';
+import { CourierWelcome } from './estafeta/Welcome';
 import './styles.css';
 
 // Cada aplicação carrega à parte: o cliente não descarrega o código do painel Admin.
@@ -32,6 +33,10 @@ function lazyRetry(load: () => Promise<{ default: ComponentType }>) {
     }
   });
 }
+
+const Login = lazyRetry(() => import('./shared/Auth').then(m => ({ default: m.Login })));
+const Register = lazyRetry(() => import('./shared/Auth').then(m => ({ default: m.Register })));
+const ResetPassword = lazyRetry(() => import('./shared/Auth').then(m => ({ default: m.ResetPassword })));
 
 const ClienteApp = lazyRetry(() => import('./cliente/App'));
 const EstafetaApp = lazyRetry(() => import('./estafeta/App'));
@@ -86,9 +91,19 @@ createRoot(document.getElementById('root')!).render(
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route path="/" element={<Landing />} />
-          <Route path="/cliente/boas-vindas" element={<SessionProvider app="cliente" base="/cliente"><Welcome /></SessionProvider>} />
-          <Route path="/cliente/*" element={<ClienteApp />} />
-          <Route path="/estafeta/*" element={<EstafetaApp />} />
+          {(['cliente', 'estafeta'] as const).map(area => {
+            const app = area === 'cliente' ? <ClienteApp /> : <EstafetaApp />;
+            return (
+              <Route key={area} path={area} element={<SessionProvider key={area} app={area} base={`/${area}`}><Outlet /></SessionProvider>}>
+                <Route path="boas-vindas" element={area === 'cliente' ? <Welcome /> : <CourierWelcome />} />
+                <Route path="entrar" element={<Login />} />
+                <Route path="registo" element={<Register />} />
+                <Route path="recuperar" element={<ResetPassword />} />
+                <Route index element={app} />
+                <Route path="*" element={app} />
+              </Route>
+            );
+          })}
           <Route path="/admin/*" element={<AdminApp />} />
           <Route path="/termos" element={<Legal kind="termos" />} />
           <Route path="/privacidade" element={<Legal kind="privacidade" />} />

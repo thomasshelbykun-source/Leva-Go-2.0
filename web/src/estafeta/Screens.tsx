@@ -1,6 +1,3 @@
-import { IN_APP } from '../shared/inapp';
-import { AppDownload } from '../shared/AppDownload';
-import { HeroSheet } from '../shared/Hero';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Avatar, Icon, Logo } from '../shared/brand';
@@ -15,30 +12,6 @@ const STATE: Record<string, [string, string]> = {
   pending: ['Em análise', 'warn'], approved: ['Aprovado', 'ok'], rejected: ['Rejeitado', 'bad'], active: ['Activo', 'ok'], suspended: ['Suspenso', 'bad'],
 };
 const st = (s: string) => <Badge tone={STATE[s]?.[1]}>{STATE[s]?.[0] ?? s}</Badge>;
-
-export function CourierWelcome() {
-  return (
-    <HeroSheet img="estafeta">
-      <div className="hs-head">
-        <h1 className="hs-title">Faz parte da LevaGo</h1>
-        <p className="hs-sub">Aplicação do Estafeta</p>
-      </div>
-      <ul className="ticks">
-        <li>Entregas, ganhos e liberdade.</li>
-        <li>Escolhe os teus horários dentro do horário de serviço.</li>
-        <li>Recebe pedidos na tua zona e aumenta os teus ganhos.</li>
-      </ul>
-      <ButtonLink to="/estafeta/entrar">Entrar</ButtonLink>
-      <ButtonLink to="/estafeta/registo" kind="secondary">
-        Quero ser estafeta
-      </ButtonLink>
-      <AppDownload />
-      <p className="small center">
-        <Link to="/cliente/boas-vindas" reloadDocument={IN_APP}>Mudar de área</Link>
-      </p>
-    </HeroSheet>
-  );
-}
 
 // ------------------------------------------------------------------ Candidatura e documentos
 export function Apply() {

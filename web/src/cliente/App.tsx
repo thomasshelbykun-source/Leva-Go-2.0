@@ -1,8 +1,7 @@
 import { lazy } from 'react';
 import { NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { Icon, type IconName } from '../shared/brand';
-import { Login, Register, ResetPassword } from '../shared/Auth';
-import { RequireAuth, SessionProvider } from '../shared/session';
+import { RequireAuth } from '../shared/session';
 import { Navigate } from 'react-router-dom';
 import { Home, Notifications, Orders, Plans, Profile, Support } from './Screens';
 
@@ -44,34 +43,29 @@ function Shell() {
 
 export default function ClienteApp() {
   return (
-    <SessionProvider app="cliente" base={BASE}>
-      <Routes>
-        <Route path="entrar" element={<Login />} />
-        <Route path="registo" element={<Register />} />
-        <Route path="recuperar" element={<ResetPassword />} />
-        <Route
-          element={
-            <RequireAuth>
-              <Shell />
-            </RequireAuth>
-          }
-        >
-          <Route index element={<Home />} />
-          <Route path="nova" element={<NewOrder />} />
-          <Route path="pagar/:id" element={<Payment kind="order" />} />
-          <Route path="pagar-plano/:id" element={<Payment kind="subscription" />} />
-          <Route path="encomendas" element={<Orders />} />
-          <Route path="encomendas/:id" element={<Track />} />
-          <Route path="encomendas/:id/comprovativo" element={<Receipt />} />
-          <Route path="planos" element={<Plans />} />
-          <Route path="notificacoes" element={<Notifications base={BASE} />} />
-          <Route path="perfil" element={<Profile base={BASE} />} />
-          <Route path="apoio" element={<Support base={BASE} />} />
-          <Route path="ocorrencias" element={<MyIncidents />} />
-          <Route path="ocorrencias/:id" element={<IncidentDetail />} />
-        </Route>
-        <Route path="*" element={<Navigate to={BASE} replace />} />
-      </Routes>
-    </SessionProvider>
+    <Routes>
+      <Route
+        element={
+          <RequireAuth>
+            <Shell />
+          </RequireAuth>
+        }
+      >
+        <Route index element={<Home />} />
+        <Route path="nova" element={<NewOrder />} />
+        <Route path="pagar/:id" element={<Payment kind="order" />} />
+        <Route path="pagar-plano/:id" element={<Payment kind="subscription" />} />
+        <Route path="encomendas" element={<Orders />} />
+        <Route path="encomendas/:id" element={<Track />} />
+        <Route path="encomendas/:id/comprovativo" element={<Receipt />} />
+        <Route path="planos" element={<Plans />} />
+        <Route path="notificacoes" element={<Notifications base={BASE} />} />
+        <Route path="perfil" element={<Profile base={BASE} />} />
+        <Route path="apoio" element={<Support base={BASE} />} />
+        <Route path="ocorrencias" element={<MyIncidents />} />
+        <Route path="ocorrencias/:id" element={<IncidentDetail />} />
+      </Route>
+      <Route path="*" element={<Navigate to={BASE} replace />} />
+    </Routes>
   );
 }

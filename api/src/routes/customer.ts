@@ -65,21 +65,20 @@ r.delete('/addresses/:id', async (c) => {
 // ------------------------------------------------------------------ Hub do cliente
 r.get('/home', async (c) => {
   const u = requireRole(c, 'customer');
-  const active = await one(
-    c.env.DB,
-    "SELECT id, code, status, created_at FROM orders WHERE customer_id = ? AND status NOT IN ('ENTREGUE','CANCELADO','DEVOLVIDO') ORDER BY created_at DESC LIMIT 1",
-    u.id,
-  );
-  const unread = await one<{ n: number }>(c.env.DB, 'SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL', u.id);
-  const sub = await activeSubscription(c.env.DB, u.id);
-  const credits = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM express_credits WHERE customer_id = ? AND status = 'available'", u.id);
+  const db = c.env.DB;
+  const [active, unread, sub, credits, cfg] = await Promise.all([
+    one(db, "SELECT id, code, status, created_at FROM orders WHERE customer_id = ? AND status NOT IN ('ENTREGUE','CANCELADO','DEVOLVIDO') ORDER BY created_at DESC LIMIT 1", u.id),
+    one<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL', u.id),
+    activeSubscription(db, u.id),
+    one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM express_credits WHERE customer_id = ? AND status = 'available'", u.id),
+    getSetting(db, 'plans', { express_supplement_cents: 15000, recommended_plan_id: 'plano-plus' }),
+  ]);
   // Cliente novo ou sem saldo: a página inicial mostra os planos publicados (editados pelo Admin).
   const needsPlan = !sub || sub.remaining <= 0;
   const plans = needsPlan
     ? (await all(c.env.DB, "SELECT id, name, description, price_cents, period_days, deliveries_included, service_types FROM subscription_plans WHERE status = 'published' ORDER BY price_cents"))
         .map((p) => ({ ...p, service_types: parseJson(p.service_types, []) }))
     : [];
-  const cfg = await getSetting(c.env.DB, 'plans', { express_supplement_cents: 15000, recommended_plan_id: 'plano-plus' });
   return c.json({
     name: u.name, active_order: active, unread_notifications: unread?.n ?? 0, subscription: sub,
     needs_plan: needsPlan, plans, express_credits: credits?.n ?? 0,
