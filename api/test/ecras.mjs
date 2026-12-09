@@ -30,7 +30,7 @@ function buildAndServe(apiUrl) {
 async function testarAberturaDoCheckout(browser, token, ok) {
   const checkout = 'https://checkout.example.test/plus';
   const paymentPage = SCREEN_ORIGIN + '/cliente/pagar-plano/plus-checkout-teste';
-  for (const mode of ['imediato','recuperado','atrasado']) {
+  for (const mode of ['directo','imediato','recuperado','atrasado']) {
     const context = await browser.newContext({viewport:{width:390,height:844}, serviceWorkers:'block'});
     try {
       await context.addInitScript(t => localStorage.setItem('levago.cliente.token',t), token);
@@ -52,7 +52,7 @@ async function testarAberturaDoCheckout(browser, token, ok) {
       }));
       await context.route('**/v1/payments/intents', route => {
         pending = true;
-        if (mode === 'imediato') link = checkout;
+        if (mode === 'imediato' || mode === 'directo') link = checkout;
         return route.fulfill({status:link ? 201 : 202,json:intent()});
       });
       await context.route('**/v1/payments/intents/intent-plus-teste', route => route.fulfill({json:intent()}));
@@ -61,6 +61,17 @@ async function testarAberturaDoCheckout(browser, token, ok) {
         return route.fulfill({json:{message:'Link disponível.'}});
       });
       const page = await context.newPage();
+      if (mode === 'directo') {
+        await context.route('**/v1/plans', route => route.fulfill({json:{plans:[{
+          id:'plano-plus', name:'Plus', price_cents:100000, period_days:60, deliveries_included:13,
+        }]}}));
+        await context.route('**/v1/subscriptions', route => route.fulfill({json:{id:'plus-checkout-teste'}}));
+        await page.goto(SCREEN_ORIGIN + '/cliente/planos');
+        await page.getByRole('button',{name:'Contratar'}).click();
+        await page.waitForURL(checkout);
+        ok(openings === 1, 'Contratar abre directamente o checkout da PaySuite');
+        continue;
+      }
       await page.goto(paymentPage);
       if (mode === 'recuperado') {
         await page.getByRole('button',{name:'Retomar pagamento'}).click();

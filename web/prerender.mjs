@@ -31,12 +31,16 @@ try {
         document.getElementById('root').append(document.getElementById('welcome-shell').content);
       })();
     </script>`;
-  // Uma ligação móvel pode demorar mais numa ida extra ao servidor do que a
-  // transferir os estilos base comprimidos. Os estilos de mapas e do admin continuam separados.
   const stylesheet = html.match(/<link rel="stylesheet" crossorigin href="(\/assets\/[^"]+\.css)">/);
   if (!stylesheet) throw new Error('Falta a folha de estilos principal.');
-  const css = await readFile(new URL('.' + stylesheet[1], file), 'utf8');
-  const page = html.replace(stylesheet[0], () => `<style>${css}</style>`);
+  const { default: critical } = await server.ssrLoadModule('/src/entrada.css?inline');
+  const styles = `<style>${critical}</style>
+    <link id="app-style" rel="stylesheet" crossorigin href="${stylesheet[1]}" media="print" onload="this.media='all'">
+    <script>
+      if (!['/', '/cliente/boas-vindas', '/cliente/boas-vindas/'].includes(location.pathname))
+        document.getElementById('app-style').media = 'all';
+    </script>`;
+  const page = html.replace(stylesheet[0], () => styles);
   await writeFile(file, page.replace(placeholder, () => shell));
 } finally {
   await server.close();

@@ -51,6 +51,21 @@ export async function testarPaySuite({ok, api, BASE, register, adminToken, admin
   const plan = await post('/subscriptions',{plan_id:'plano-basico'});
   const resumed = await post('/subscriptions',{plan_id:'plano-basico'});
   ok(plan.status === 201 && resumed.data.id === plan.data.id, 'Reabrir um pacote pendente conserva o mesmo pagamento');
+  const switcher = await register('Troca de pacote', '845222413');
+  const choose = plan_id => api('POST', '/subscriptions', {token:switcher.token, body:{plan_id}});
+  const basic = await choose('plano-basico');
+  const started = await api('POST', '/payments/intents', {token:switcher.token, idem:'troca-basico',
+    body:{provider:'paysuite',subscription_id:basic.data.id,msisdn:'845222413'}});
+  const same = await choose('plano-basico');
+  const plus = await choose('plano-plus');
+  const previous = await api('GET', '/subscriptions/'+basic.data.id, {token:switcher.token});
+  ok(started.status === 201 && same.data.checkout_url === started.data.checkout_url && plus.status === 201 &&
+    plus.data.id !== basic.data.id && previous.data.status === 'cancelled', 'Trocar um pacote com checkout aberto mantém o histórico e permite pagar o novo');
+  await adminSql(dbUrl, "UPDATE payment_intents SET updated_at='2020-01-01' WHERE id=$1", [started.data.id]);
+  await api('GET','/payments/intents/'+started.data.id,{token:switcher.token});
+  const refunds = await adminSql(dbUrl, 'SELECT amount_cents FROM refunds WHERE intent_id=$1', [started.data.id]);
+  ok(refunds.rows.length === 1 && refunds.rows[0].amount_cents === started.data.amount_cents,
+    'Recebimento tardio do pacote substituído encaminhado para reembolso integral');
   // O prestador de teste usa estes dois preços para simular a perda de resposta
   // depois de abrir o checkout e a falta de ligação antes de o abrir.
   for (const cents of [31101, 31102]) {
