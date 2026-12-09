@@ -1,3 +1,4 @@
+import { IN_APP } from '../shared/inapp';
 import { newIdempotencyKey } from '../shared/api';
 import { HeroSheet } from '../shared/Hero';
 import { useState } from 'react';
@@ -193,8 +194,10 @@ export function PlanGrid({ plans, recommended, supplement }: { plans: any[]; rec
                   }, newIdempotencyKey());
                   checkout = intent.checkout_url;
                 }
+                // No Android a carteira abre no navegador externo. Ao voltar à app,
+                // o ecrã do pagamento retoma a consulta desta mesma subscrição.
+                if (!checkout || IN_APP) nav(`/cliente/pagar-plano/${sub.id}`);
                 if (checkout) window.location.assign(checkout);
-                else nav(`/cliente/pagar-plano/${sub.id}`);
               })}
             >
               {a.busy ? 'Aguarde…' : 'Contratar'}
