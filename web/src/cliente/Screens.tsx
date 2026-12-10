@@ -287,7 +287,7 @@ export function Plans() {
                 />
               </Card>
             )}
-            {(!d.active || d.active.remaining <= 0) && <PlanGrid plans={d.plans} recommended="plano-plus" />}
+            {(!d.active || d.active.remaining <= 0) && <PlanGrid plans={d.plans} recommended={d.recommended_plan_id} supplement={d.express_supplement_cents} />}
           </div>
         )}
       </Loaded>

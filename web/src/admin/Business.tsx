@@ -12,19 +12,20 @@ const fromCents = (n: number) => String((n ?? 0) / 100);
 
 // ------------------------------------------------------------------ 06 Subscrições
 export function Subscriptions() {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const q = useLoad(() => api.get('/admin/plans'), []);
   const [tab, setTab] = useState<'planos' | 'subscricoes' | 'faturas'>('planos');
-  const empty = { id: '', name: '', description: '', price: '', period_days: '30', deliveries_included: '10', max_weight_kg: '15', service_types: ['normal'] as string[] };
+  const empty = { id: '', status: 'draft', name: '', description: '', price: '', period_days: '30', deliveries_included: '10', max_weight_kg: '15', service_types: ['normal'] as string[] };
   const [form, setForm] = useState<typeof empty | null>(null);
   const save = useAction();
   const [dlg, setDlg] = useState<{ title: string; path: string; body: Record<string, unknown>; danger?: boolean } | null>(null);
   return (
-    <Page title="Subscrições" wide actions={<Button onClick={() => setForm(empty)}>Novo plano</Button>}>
+    <Page title="Subscrições" wide actions={<div className="row-end wrap"><Link to="/admin/definicoes?seccao=planos">Suplemento e plano recomendado</Link><Button onClick={() => setForm(empty)}>Novo plano</Button></div>}>
       <Tabs value={tab} onChange={setTab} options={[['planos', 'Planos'], ['subscricoes', 'Subscrições'], ['faturas', 'Faturas']]} />
       {form && (
         <Card className="stack">
-          <h3>{form.id ? 'Editar rascunho' : 'Novo plano (rascunho)'}</h3>
+          <h3>{form.id ? 'Editar plano' : 'Novo plano (rascunho)'}</h3>
+          {form.status === 'published' && <Notice>Ao guardar, as novas subscrições passam a usar estas condições.</Notice>}
           <div className="grid-3">
             <Field label="Nome"><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
             <Field label="Preço (MT)"><input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></Field>
@@ -55,7 +56,7 @@ export function Subscriptions() {
                 }
               }}
             >
-              Guardar rascunho
+              {form.id ? 'Guardar alterações' : 'Guardar rascunho'}
             </Button>
           </div>
         </Card>
@@ -70,7 +71,7 @@ export function Subscriptions() {
                   p.name, mt(p.price_cents), p.deliveries_included, `${p.period_days} d`, `${p.max_weight_kg} kg`, p.service_types.map((s: string) => SERVICE[s]).join(', '),
                   <Badge tone={p.status === 'published' ? 'ok' : p.status === 'draft' ? 'warn' : 'muted'}>{lbl(p.status)}</Badge>, p.active_subscribers,
                   <span className="row-end">
-                    {p.status === 'draft' && <button className="link" onClick={() => setForm({ id: p.id, name: p.name, description: p.description ?? '', price: fromCents(p.price_cents), period_days: String(p.period_days), deliveries_included: String(p.deliveries_included), max_weight_kg: String(p.max_weight_kg), service_types: p.service_types })}>Editar</button>}
+                    {(p.status === 'draft' || me?.roles.includes('super_admin')) && <button className="link" onClick={() => setForm({ id: p.id, status: p.status, name: p.name, description: p.description ?? '', price: fromCents(p.price_cents), period_days: String(p.period_days), deliveries_included: String(p.deliveries_included), max_weight_kg: String(p.max_weight_kg), service_types: p.service_types })}>Editar</button>}
                     {p.status !== 'published' && <button className="link" onClick={() => setDlg({ title: `Publicar ${p.name}`, path: `/admin/plans/${p.id}/status`, body: { status: 'published' } })}>Publicar</button>}
                     {p.status === 'published' && <button className="link danger" onClick={() => setDlg({ title: `Arquivar ${p.name}`, path: `/admin/plans/${p.id}/status`, body: { status: 'archived' }, danger: true })}>Arquivar</button>}
                   </span>,
@@ -114,6 +115,7 @@ export function Payments() {
     <Page title="Pagamentos" wide actions={<div className="row-end wrap">
       <Link className="link" to="/admin/paysuite">Configurar PaySuite</Link>
       <Link className="link" to="/admin/comissao">Comissão da LevaGo</Link>
+      <Link className="link" to="/admin/subscricoes">Editar pacotes</Link>
     </div>}>
       <Notice>M-Pesa e e-Mola são pagamentos manuais. Confirme só depois de ver o valor e o código no extracto da conta LevaGo. Um print ou SMS enviado pelo cliente não confirma o pagamento.</Notice>
       <Loaded q={q}>
@@ -213,6 +215,7 @@ export function Pricing() {
     { service_type: 'normal', base: '', per_km: '', per_kg: '', min: '' },
     { service_type: 'expressa', base: '', per_km: '', per_kg: '', min: '' },
   ]);
+  const [source, setSource] = useState<{ id: string; version: number; status: string } | null>(null);
   const [note, setNote] = useState('');
   const [sim, setSim] = useState({ distance_km: '5', weight_kg: '2' });
   const [simOut, setSimOut] = useState<any[] | null>(null);
@@ -227,7 +230,7 @@ export function Pricing() {
     </div>}>
       <Notice tone="warn">Os valores da tabela de preços ainda dependem de aprovação da direcção. Publique só valores aprovados.</Notice>
       <Card className="stack">
-        <h3>Nova versão (rascunho)</h3>
+        <h3 id="editar-tarifa">{source ? (source.status === 'draft' ? `Editar rascunho v${source.version}` : `Nova versão a partir de v${source.version}`) : 'Nova versão (rascunho)'}</h3>
         <Table
           head={['Modalidade', 'Base (MT)', 'Por km (MT)', 'Por kg extra (MT)', 'Mínimo (MT)']}
           rows={rules.map((r, i) => [
@@ -244,7 +247,15 @@ export function Pricing() {
         {simOut && <Table head={['Modalidade', 'Base', 'Distância', 'Peso', 'Ajuste', 'Total']} rows={simOut.map((s) => [SERVICE[s.service_type], mt(s.base_cents), mt(s.distance_cents), mt(s.weight_cents), mt(s.minimum_adjust_cents), <strong>{mt(s.total_cents)}</strong>])} />}
         <Field label="Nota da versão (ex.: aprovada em reunião de 20/10)"><input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
         <ErrorBox error={a.error} />
-        <Button busy={a.busy} disabled={note.length < 3} onClick={async () => (await a.run(() => api.post('/admin/pricing', { note, rules: toRules(rules) }))) && q.reload()}>Guardar rascunho</Button>
+        <Button busy={a.busy} disabled={note.length < 3} onClick={async () => {
+          const body = { note, rules: toRules(rules) };
+          const result = await a.run(() => source?.status === 'draft' ? api.put(`/admin/pricing/${source.id}`, body) : api.post('/admin/pricing', body));
+          if (result) {
+            setSource(null);
+            setNote('');
+            await q.reload();
+          }
+        }}>Guardar rascunho</Button>
       </Card>
       <Loaded q={q}>
         {(versions) => (
@@ -256,7 +267,16 @@ export function Pricing() {
               return [
                 `v${v.version}`, <Badge tone={v.status === 'published' ? 'ok' : v.status === 'draft' ? 'warn' : 'muted'}>{lbl(v.status)}</Badge>, v.note, fmt(r('normal')), fmt(r('expressa')),
                 v.published_at ? `${dateTime(v.published_at)} · ${v.published_by_name ?? ''}` : '—',
-                v.status === 'draft' ? <button className="link" onClick={() => { setApproved(false); setPublish(v); }}>Publicar</button> : '',
+                <span className="row-end">
+                  <button className="link" onClick={() => {
+                    setSource(v);
+                    setNote(v.note ?? '');
+                    setSimOut(null);
+                    setRules(v.rules.map((x: any) => ({ service_type: x.service_type, base: fromCents(x.base_cents), per_km: fromCents(x.per_km_cents), per_kg: fromCents(x.per_kg_cents), min: fromCents(x.min_total_cents) })));
+                    document.getElementById('editar-tarifa')?.scrollIntoView({ block: 'center' });
+                  }}>Editar tarifas</button>
+                  {v.status === 'draft' && <button className="link" onClick={() => { setApproved(false); setPublish(v); }}>Publicar</button>}
+                </span>,
               ];
             })}
           />
@@ -593,7 +613,28 @@ export function Reports() {
 }
 
 // ------------------------------------------------------------------ 12 Definições
-const SETTING_LABELS: Record<string, string> = { custody: 'Protecção das encomendas', company: 'Empresa', limits: 'Limites (só super-admin)', payments: 'Pagamentos (só super-admin)', courier_pay: 'Remuneração dos estafetas', scheduling: 'Agendamento', service_types: 'Modalidades', app: 'Aplicação' };
+const SETTING_LABELS: Record<string, string> = { plans: 'Pacotes e suplemento de entrega expressa', custody: 'Protecção das encomendas', company: 'Empresa', limits: 'Limites (só super-admin)', payments: 'Pagamentos (só super-admin)', courier_pay: 'Remuneração dos estafetas', scheduling: 'Agendamento', service_types: 'Modalidades', app: 'Aplicação' };
+
+function PlanSettings({ value, onChange }: { value: Record<string, any>; onChange: (value: Record<string, any>) => void }) {
+  const { api } = useSession();
+  const plans = useLoad(() => api.get('/admin/plans'), []);
+  const [price, setPrice] = useState(fromCents(value.express_supplement_cents ?? 15000));
+  return <>
+    <Field label="Suplemento de entrega expressa (MT)">
+      <input inputMode="decimal" value={price} onChange={e => {
+        setPrice(e.target.value);
+        const valid = /^\d+(?:[.,]\d{1,2})?$/.test(e.target.value);
+        onChange({ ...value, express_supplement_cents: valid ? toCents(e.target.value) : null });
+      }} />
+    </Field>
+    <Loaded q={plans}>{d => <Field label="Pacote recomendado"><select value={value.recommended_plan_id ?? 'plano-plus'}
+      onChange={e => onChange({ ...value, recommended_plan_id: e.target.value })}>
+      <option value="">Sem recomendação</option>
+      {d.plans.filter((p: any) => p.status === 'published').map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
+    </select></Field>}</Loaded>
+
+  </>;
+}
 
 export function Settings() {
   const { api, me } = useSession();
@@ -615,7 +656,7 @@ export function Settings() {
         {(d) => (
           <div className="stack">
             {tab === 'geral' &&
-              d.settings.map((s: any) => (
+              d.settings.filter((s: any) => section !== 'planos' || s.key === 'plans').map((s: any) => (
                 <Card key={s.key} className="stack">
                   <div className="row-between">
                     <h3>{SETTING_LABELS[s.key] ?? s.key}</h3>
@@ -623,7 +664,8 @@ export function Settings() {
                   </div>
                   {edit?.key === s.key ? (
                     <>
-                      <textarea className="mono" rows={8} value={edit!.text} onChange={(e) => setEdit({ ...edit!, text: e.target.value })} />
+                      {s.key === 'plans' ? <PlanSettings value={JSON.parse(edit!.text)} onChange={value => setEdit({ key: s.key, text: JSON.stringify(value) })} /> :
+                      <textarea className="mono" rows={8} value={edit!.text} onChange={(e) => setEdit({ ...edit!, text: e.target.value })} />}
                       <div className="row-end">
                         <Button kind="ghost" onClick={() => setEdit(null)}>Cancelar</Button>
                         <Button onClick={() => setDlg('setting')}>Guardar</Button>
@@ -633,7 +675,7 @@ export function Settings() {
                     <>
                       {s.key === 'courier_pay' && <Link className="link" to="/admin/comissao">Gerir a comissão da LevaGo</Link>}
                       <KV items={Object.entries(s.value).map(([k, v]) => [k.replace(/_/g, ' '), typeof v === 'object' ? JSON.stringify(v) : String(v)])} />
-                      {(isSuper || !['limits', 'payments'].includes(s.key)) && <Button kind="secondary" onClick={() => setEdit({ key: s.key, text: JSON.stringify(s.value, null, 2) })}>Editar</Button>}
+                      {(isSuper || !['limits', 'payments', 'custody'].includes(s.key)) && <Button kind="secondary" onClick={() => setEdit({ key: s.key, text: JSON.stringify(s.value, null, 2) })}>Editar</Button>}
                     </>
                   )}
                 </Card>

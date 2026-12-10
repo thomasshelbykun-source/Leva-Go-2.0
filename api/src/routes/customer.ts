@@ -741,14 +741,16 @@ async function activeSubscription(db: Db, customerId: string) {
 
 r.get('/plans', async (c) => {
   const u = requireRole(c, 'customer');
-  const [plans, subs, active] = await Promise.all([
+  const [plans, subs, active, cfg] = await Promise.all([
     all(c.env.DB, "SELECT id, name, description, price_cents, period_days, deliveries_included, max_weight_kg, service_types FROM subscription_plans WHERE status = 'published' ORDER BY price_cents"),
     all(c.env.DB, 'SELECT id, plan_id, status, plan_snapshot, current_period_end, auto_renew, created_at FROM subscriptions WHERE customer_id = ? ORDER BY created_at DESC LIMIT 10', u.id),
     activeSubscription(c.env.DB, u.id),
+    getSetting(c.env.DB, 'plans', { express_supplement_cents: 15000, recommended_plan_id: 'plano-plus' }),
   ]);
   return c.json({
     plans: plans.map((p) => ({ ...p, service_types: parseJson(p.service_types, []) })),
     active,
+    express_supplement_cents: cfg.express_supplement_cents, recommended_plan_id: cfg.recommended_plan_id,
     history: subs.map((s) => ({ ...s, plan_snapshot: parseJson(s.plan_snapshot, {}) })),
   });
 });

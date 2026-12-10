@@ -227,7 +227,12 @@ export async function testarFuncoes(ctx) {
   ok(np.status === 201 && np.data.id, 'admin cria plano em rascunho');
   ok((await api('POST', '/admin/plans', { token: adminToken, body: { ...planBody, service_types: ['voo'] } })).status === 400, 'modalidade de plano inválida é rejeitada');
   ok((await api('PUT', `/admin/plans/${np.data.id}`, { token: adminToken, body: { ...planBody, price_cents: 55000 } })).status === 200, 'admin edita plano em rascunho');
-  ok((await api('PUT', `/admin/plans/${plan.id}`, { token: adminToken, body: planBody })).status === 409, 'plano publicado não se edita');
+  ok((await api('PUT', `/admin/plans/${plan.id}`, { token: admin2Token, body: planBody })).status === 403, 'editar plano publicado exige super-admin');
+  ok((await api('PUT', `/admin/plans/${plan.id}`, { token: adminToken, body: planBody })).status === 200, 'super-admin edita plano publicado');
+  const catalog = await api('GET', '/plans', { token: cli.token });
+  ok(catalog.data.plans.some(p => p.id === plan.id && p.name === planBody.name && p.price_cents === planBody.price_cents), 'cliente recebe plano actualizado');
+  const original = await api('GET', '/subscriptions/'+sub.data.id, { token: sc.token });
+  ok(original.data.price_cents === plan.price_cents && original.data.plan_name === plan.name, 'subscrição contratada conserva preço e nome originais');
 
   console.log('Admin: pagamentos e reembolsos');
   const pays = await api('GET', '/admin/payments', { token: adminToken });
@@ -253,6 +258,7 @@ export async function testarFuncoes(ctx) {
   ok((await api('POST', '/admin/pricing/simulate', { token: adminToken, body: { rules: [rules[0]], distance_km: 3, weight_kg: 2 } })).status === 400, 'simulação sem as duas modalidades é rejeitada');
   const pv = await api('POST', '/admin/pricing', { token: adminToken, body: { note: 'Rascunho de teste', rules } });
   ok(pv.status < 300 && pv.data.id, 'admin cria rascunho de preços');
+  ok((await api('PUT', `/admin/pricing/${pv.data.id}`, { token: adminToken, body: {note:'Tarifas ajustadas', rules} })).status === 200, 'editar tarifário em rascunho');
   ok((await api('POST', `/admin/pricing/${pv.data.id}/publish`, { token: adminToken, body: { approved_confirmation: false, reason: R } })).status === 400, 'publicar preços exige confirmação da direcção');
 
   console.log('Admin: relatórios');
