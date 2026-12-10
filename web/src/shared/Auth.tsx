@@ -146,6 +146,7 @@ export function Login() {
   const nav = useNavigate();
   const loc = useLocation() as { state?: { from?: string } };
   const [phone, setPhone] = useState('');
+  const [emailLogin, setEmailLogin] = useState(false);
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(true);
   const a = useAction();
@@ -202,9 +203,18 @@ export function Login() {
       sub={courier ? 'Acede à tua conta e continua a fazer entregas.' : 'Acede à tua conta e continua a enviar ou receber encomendas.'}
     >
       <form className="au-form" onSubmit={submit}>
-        <IconField icon="phone" label="Número de telefone" hint="Ex.: 84 123 4567">
-          <PhoneInput value={phone} onChange={setPhone} />
-        </IconField>
+        {emailLogin ? (
+          <IconField icon="mail" label="E-mail">
+            <input type="email" autoComplete="username" value={phone} onChange={e => setPhone(e.target.value)} required />
+          </IconField>
+        ) : (
+          <IconField icon="phone" label="Número de telefone" hint="Ex.: 84 123 4567">
+            <PhoneInput value={phone} onChange={setPhone} />
+          </IconField>
+        )}
+        <button type="button" className="au-forgot au-linkbtn" onClick={() => { setEmailLogin(!emailLogin); setPhone(''); }}>
+          {emailLogin ? 'Usar telemóvel' : 'Usar e-mail'}
+        </button>
         <IconField icon="lock" label="Palavra-passe">
           <PasswordInput value={password} onChange={setPassword} placeholder="Introduz a tua palavra-passe" />
         </IconField>

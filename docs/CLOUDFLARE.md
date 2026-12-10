@@ -15,7 +15,7 @@ O site `levago` também tem a API dentro dele, em `/v1` (pasta `functions/`). As
 2. Production branch: `main`. Framework preset: `None`.
 3. Build command: `npm run build`. Build output directory: `web/dist`. Root directory: deixe vazio.
 4. Save and Deploy.
-5. Depois, em Settings > Variables and Secrets, junte os segredos (tipo Secret) `DATABASE_URL` e `RESEND_API_KEY`. Faça Retry deployment.
+5. Depois, em Settings > Variables and Secrets, junte o segredo `DATABASE_URL`. Para recuperar a palavra-passe por e-mail, configure também `RESEND_API_KEY` e um remetente autorizado em `EMAIL_FROM`. Faça Retry deployment.
 
 As definições `nodejs_compat`, `ENVIRONMENT` e `CORS_ORIGINS` vêm do ficheiro `wrangler.toml` na raiz.
 
@@ -30,7 +30,7 @@ Configurar 1 vez, em GitHub > Settings > Secrets and variables > Actions > Secre
 
 1. `CLOUDFLARE_API_TOKEN`: crie em Cloudflare > My Profile > API Tokens > Create Token > modelo "Edit Cloudflare Workers". Junte a permissão "Cloudflare Pages: Edit".
 2. `DATABASE_URL`: o endereço "pooled" da base Neon `levago` (está no painel do Neon: Connection string, opção "Pooled connection").
-3. `RESEND_API_KEY`: a chave do Resend para os e-mails com códigos.
+3. `RESEND_API_KEY`: a chave do Resend para recuperar a palavra-passe por e-mail. O registo funciona sem esta chave.
 4. `CRON_SECRET` (opcional): um texto aleatório para chamar a limpeza à mão.
 
 Sem `CLOUDFLARE_API_TOKEN`, o GitHub não publica nada: só gera os pacotes da secção 2.

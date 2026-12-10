@@ -66,7 +66,7 @@ cp .env.example .env.local    # VITE_API_URL=http://localhost:8787
 npm run dev                   # site em http://localhost:5173
 ```
 
-Em ambiente `test` ou `staging`, o código SMS do registo aparece no ecrã. Em produção vai por SMS.
+O registo cria a conta e inicia a sessão imediatamente. A recuperação da palavra-passe utiliza um código enviado ao e-mail associado ou por SMS quando a conta só tem telemóvel.
 
 ## Testes
 

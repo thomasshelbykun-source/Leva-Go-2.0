@@ -169,6 +169,13 @@ export async function testarEcras(ctx) {
         await page.getByRole('button', {name:'Voltar'}).click();
         ok(await nameField.inputValue() === 'Teste Formulário', `Registo preserva os dados ao ler ${title}`);
       }
+      await page.getByLabel('Número de telefone', { exact: true }).fill('844998811');
+      await page.locator('input[autocomplete="email"]').fill('formulario@teste.levago.mz');
+      await page.locator('input[autocomplete="new-password"]').fill('teste-directo42');
+      for (const box of await page.getByRole('checkbox').all()) await box.check();
+      await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
+      await page.waitForURL('**/cliente', {timeout: 15000});
+      ok(!!await page.evaluate(() => localStorage.getItem('levago.cliente.token')), 'Criar conta abre a área de cliente directamente, sem mensagens');
       await page.goto(SCREEN_ORIGIN + '/estafeta/boas-vindas?app=android', { waitUntil: 'networkidle' });
       ok((await page.getByRole('link', { name: 'Baixar a app Android' }).count()) === 0, 'dentro da app Android o link para baixar não aparece');
       await context.close();
