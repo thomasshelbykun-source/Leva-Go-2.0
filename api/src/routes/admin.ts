@@ -501,10 +501,12 @@ r.post('/plans', async (c) => {
 /** O catálogo pode mudar. Cada subscrição conserva as condições contratadas. */
 r.put('/plans/:id', async (c) => {
   const u = admin(c);
-  const b = need<{ name: string; description?: string; price_cents: number; period_days: number; deliveries_included: number; max_weight_kg: number; service_types: string[] }>(await c.req.json(), planRules);
+  const input = await c.req.json();
+  const b = need<{ name: string; description?: string; price_cents: number; period_days: number; deliveries_included: number; max_weight_kg: number; service_types: string[] }>(input, planRules);
   const p = await one<{ status: string; updated_at: string }>(c.env.DB, 'SELECT * FROM subscription_plans WHERE id = ?', c.req.param('id'));
   if (!p) throw notFound();
   if (p.status !== 'draft' && !u.roles.includes('super_admin')) throw forbidden('Só o super-administrador edita planos publicados ou arquivados.');
+  if (input.expected_updated_at && input.expected_updated_at !== p.updated_at) throw conflict('plano_alterado', 'O plano mudou. Actualize a lista antes de editar.');
   const changed = await c.env.DB.guarded(
     c.env.DB.prepare('UPDATE subscription_plans SET name=?, description=?, price_cents=?, period_days=?, deliveries_included=?, max_weight_kg=?, service_types=?, updated_at=? WHERE id=? AND status=? AND updated_at=?').bind(
       b.name, b.description ?? '', b.price_cents, b.period_days, b.deliveries_included, b.max_weight_kg, JSON.stringify(b.service_types), nowIso(), c.req.param('id'), p.status, p.updated_at,
@@ -670,7 +672,7 @@ r.put('/pricing/:id', async (c) => {
 
 r.post('/pricing/simulate', async (c) => {
   admin(c);
-  const b = need<{ rules: PricingRule[]; distance_km: number; weight_kg: number }>(await c.req.json(), { rules: ruleCheck, distance_km: v.num(0.1, 15), weight_kg: v.num(0.1, 15) });
+  const b = need<{ rules: PricingRule[]; distance_km: number; weight_kg: number }>(await c.req.json(), { rules: ruleCheck, distance_km: v.num(0.1, 25), weight_kg: v.num(0.1, 15) });
   return c.json(b.rules.map((r) => ({ service_type: r.service_type, ...priceFor(r, b.distance_km * 1000, b.weight_kg) })));
 });
 

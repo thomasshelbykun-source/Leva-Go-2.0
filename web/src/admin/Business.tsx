@@ -15,7 +15,7 @@ export function Subscriptions() {
   const { api, me } = useSession();
   const q = useLoad(() => api.get('/admin/plans'), []);
   const [tab, setTab] = useState<'planos' | 'subscricoes' | 'faturas'>('planos');
-  const empty = { id: '', status: 'draft', name: '', description: '', price: '', period_days: '30', deliveries_included: '10', max_weight_kg: '15', service_types: ['normal'] as string[] };
+  const empty = { id: '', status: 'draft', updated_at: '', name: '', description: '', price: '', period_days: '30', deliveries_included: '10', max_weight_kg: '15', service_types: ['normal'] as string[] };
   const [form, setForm] = useState<typeof empty | null>(null);
   const save = useAction();
   const [dlg, setDlg] = useState<{ title: string; path: string; body: Record<string, unknown>; danger?: boolean } | null>(null);
@@ -49,7 +49,7 @@ export function Subscriptions() {
             <Button
               busy={save.busy}
               onClick={async () => {
-                const body = { name: form.name, description: form.description, price_cents: toCents(form.price), period_days: Number(form.period_days), deliveries_included: Number(form.deliveries_included), max_weight_kg: Number(form.max_weight_kg.replace(',', '.')), service_types: form.service_types };
+                const body = { expected_updated_at: form.updated_at, name: form.name, description: form.description, price_cents: toCents(form.price), period_days: Number(form.period_days), deliveries_included: Number(form.deliveries_included), max_weight_kg: Number(form.max_weight_kg.replace(',', '.')), service_types: form.service_types };
                 if (await save.run(() => (form.id ? api.put(`/admin/plans/${form.id}`, body) : api.post('/admin/plans', body)))) {
                   setForm(null);
                   q.reload();
@@ -71,7 +71,7 @@ export function Subscriptions() {
                   p.name, mt(p.price_cents), p.deliveries_included, `${p.period_days} d`, `${p.max_weight_kg} kg`, p.service_types.map((s: string) => SERVICE[s]).join(', '),
                   <Badge tone={p.status === 'published' ? 'ok' : p.status === 'draft' ? 'warn' : 'muted'}>{lbl(p.status)}</Badge>, p.active_subscribers,
                   <span className="row-end">
-                    {(p.status === 'draft' || me?.roles.includes('super_admin')) && <button className="link" onClick={() => setForm({ id: p.id, status: p.status, name: p.name, description: p.description ?? '', price: fromCents(p.price_cents), period_days: String(p.period_days), deliveries_included: String(p.deliveries_included), max_weight_kg: String(p.max_weight_kg), service_types: p.service_types })}>Editar</button>}
+                    {(p.status === 'draft' || me?.roles.includes('super_admin')) && <button className="link" onClick={() => setForm({ id: p.id, status: p.status, updated_at: p.updated_at, name: p.name, description: p.description ?? '', price: fromCents(p.price_cents), period_days: String(p.period_days), deliveries_included: String(p.deliveries_included), max_weight_kg: String(p.max_weight_kg), service_types: p.service_types })}>Editar</button>}
                     {p.status !== 'published' && <button className="link" onClick={() => setDlg({ title: `Publicar ${p.name}`, path: `/admin/plans/${p.id}/status`, body: { status: 'published' } })}>Publicar</button>}
                     {p.status === 'published' && <button className="link danger" onClick={() => setDlg({ title: `Arquivar ${p.name}`, path: `/admin/plans/${p.id}/status`, body: { status: 'archived' }, danger: true })}>Arquivar</button>}
                   </span>,
@@ -263,7 +263,7 @@ export function Pricing() {
             head={['Versão', 'Estado', 'Nota', 'Normal', 'Expressa', 'Publicada', '']}
             rows={versions.map((v) => {
               const r = (t: string) => v.rules.find((x: any) => x.service_type === t);
-              const fmt = (x: any) => (x ? `${mt(x.base_cents)} + ${mt(x.per_km_cents)}/km (mín. ${mt(x.min_total_cents)})` : '—');
+              const fmt = (x: any) => (x ? `${mt(x.base_cents)} + ${mt(x.per_km_cents)}/km + ${mt(x.per_kg_cents)}/kg extra (mín. ${mt(x.min_total_cents)})` : '—');
               return [
                 `v${v.version}`, <Badge tone={v.status === 'published' ? 'ok' : v.status === 'draft' ? 'warn' : 'muted'}>{lbl(v.status)}</Badge>, v.note, fmt(r('normal')), fmt(r('expressa')),
                 v.published_at ? `${dateTime(v.published_at)} · ${v.published_by_name ?? ''}` : '—',
@@ -664,7 +664,7 @@ export function Settings() {
                   </div>
                   {edit?.key === s.key ? (
                     <>
-                      {s.key === 'plans' ? <PlanSettings value={JSON.parse(edit!.text)} onChange={value => setEdit({ key: s.key, text: JSON.stringify(value) })} /> :
+                      {s.key === 'plans' && section === 'planos' ? <PlanSettings value={JSON.parse(edit!.text)} onChange={value => setEdit({ key: s.key, text: JSON.stringify(value) })} /> :
                       <textarea className="mono" rows={8} value={edit!.text} onChange={(e) => setEdit({ ...edit!, text: e.target.value })} />}
                       <div className="row-end">
                         <Button kind="ghost" onClick={() => setEdit(null)}>Cancelar</Button>
