@@ -1,16 +1,19 @@
 import { useMemo, useState } from 'react';
+import { LocationPicker, type Point } from './LocationPicker';
 import { Icon } from '../shared/brand';
 
 export interface Bairro {
   id: string;
   name: string;
   city?: string;
+  needs_point?: boolean;
 }
 
 /** Local escolhido pelo nome do bairro, com uma referência opcional (rua, casa, ponto conhecido). */
 export interface BairroPoint {
   bairro: Bairro;
   reference: string;
+  point?: Point | null;
 }
 
 /** Compara nomes sem acentos nem maiúsculas: "icidua" encontra "Icídua". */
@@ -35,12 +38,14 @@ export function matchBairros(list: Bairro[], text: string, max = 6): Bairro[] {
 /** Campo do passo Locais: o cliente escreve o nome do bairro e escolhe da lista. */
 export function BairroField({
   question,
+  kind,
   placeholder,
   bairros,
   value,
   onChange,
 }: {
   question: string;
+  kind: 'pickup' | 'dropoff';
   placeholder: string;
   bairros: Bairro[];
   value: BairroPoint | null;
@@ -102,7 +107,11 @@ export function BairroField({
       {text.trim().length >= 2 && !value && results.length === 0 && (
         <p className="field-error">Não encontrámos este bairro na nossa área. Verifique o nome ou contacte o apoio.</p>
       )}
-      {value && (
+      {value?.bairro.needs_point && (
+        <LocationPicker key={value.bairro.id} kind={kind} label={`Morada em ${value.bairro.name}`} value={value.point ?? null}
+          onChange={point => onChange({ ...value, point })} />
+      )}
+      {value && !value.bairro.needs_point && (
         <input
           className="ad-ref"
           value={ref}

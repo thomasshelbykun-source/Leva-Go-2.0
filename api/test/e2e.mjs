@@ -38,10 +38,8 @@ async function api(method, path, { token, body, idem, form } = {}) {
 
 async function register(name, phone, app = 'cliente') {
   const s = await api('POST', '/auth/register/start', { body: { name, phone, email: `u${phone}@teste.levago.mz`, password: 'segredo123', legal_version: '2026-12-07', consent_terms: true, consent_privacy: true, app } });
-  if (s.status !== 200) throw new Error(`register/start ${s.status} ${JSON.stringify(s.data)}`);
-  const v = await api('POST', '/auth/register/verify', { body: { verification_id: s.data.verification_id, code: s.data.dev_code } });
-  if (v.status !== 201) throw new Error(`register/verify ${v.status} ${JSON.stringify(v.data)}`);
-  return v.data;
+  if (s.status !== 201 || !s.data.token || s.data.verification_id) throw new Error(`register/start falhou: ${s.status}`);
+  return s.data;
 }
 const login = async (phone, app) => (await api('POST', '/auth/login', { body: { phone, password: 'segredo123', app } })).data.token;
 
@@ -102,10 +100,11 @@ async function main() {
     ok((await api('POST', '/admin/admins', { token: admin2Token, body: { phone: '841000002', role: 'super_admin', grant: true, reason: 'auto' } })).status === 403, 'admin não se atribui privilégios');
 
     const cli = await register('Carla Cliente', '842000001');
+    ok(!!await login('u842000001@teste.levago.mz', 'cliente'), 'O e-mail registado permite entrar com a palavra-passe');
     ok((await api('POST', '/auth/login', { body: { phone: '842000001', password: 'segredo123', app: 'admin' } })).status === 403, 'cliente não entra no painel admin');
     ok((await api('GET', '/admin/orders', { token: cli.token })).status === 403, 'cliente não acede a rotas admin');
     const dup = await api('POST', '/auth/register/start', { body: { name: 'Xavier', phone: '842000001', email: 'xavier@teste.levago.mz', password: 'segredo123', legal_version: '2026-12-07', consent_terms: true, consent_privacy: true, app: 'cliente' } });
-    ok(dup.status === 200 && !dup.data.dev_code, 'registo duplicado não revela a conta nem envia código');
+    ok(dup.status === 409 && !dup.data.token, 'registo duplicado não cria uma segunda conta ou sessão');
 
     // Horário 24h para o teste não depender da hora a que corre.
     const allDay = [0, 1, 2, 3, 4, 5, 6].map((d) => ({ weekday: d, opens_at: '00:00', closes_at: '23:59' }));
@@ -420,8 +419,9 @@ async function main() {
     const phoneOnly = {name:'Conta SMS de teste', phone:'844222608', password:'conta-teste123',
       app:'cliente', consent_terms:true, consent_privacy:true, legal_version:'2026-12-07'};
     const sms = await api('POST','/auth/register/start',{body:phoneOnly});
-    const verified = await api('POST','/auth/register/verify',{body:{verification_id:sms.data.verification_id,code:sms.data.dev_code}});
-    ok(sms.data.channel === 'sms' && verified.status === 201, 'Registo apenas com telemóvel confirma o SMS');
+    ok(sms.status === 201 && sms.data.token && !sms.data.verification_id, 'Registo directo também funciona apenas com telemóvel');
+    const checks = await adminSql(dbUrl, "SELECT COUNT(*)::int AS n FROM phone_verifications WHERE purpose = 'register'");
+    ok(checks.rows[0].n === 0, 'Registo com ou sem e-mail não gera códigos');
     const reset = await api('POST','/auth/reset/start',{body:{phone:phoneOnly.phone}});
     const resetDone = await api('POST','/auth/reset/finish',{body:{verification_id:reset.data.verification_id,code:reset.data.dev_code,password:'nova-conta123'}});
     ok(resetDone.status === 200, 'Conta sem e-mail recupera o acesso com o código SMS');

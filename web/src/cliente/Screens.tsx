@@ -178,6 +178,7 @@ export function PlanGrid({ plans, recommended, supplement }: { plans: any[]; rec
             <span className="cx-plan-name">
               <Icon name="box" size={22} /> {p.name}
             </span>
+            {p.description && <small>{p.description}</small>}
             <span className="cx-plan-price">{mt(p.price_cents)}</span>
             <span className="cx-plan-qty">{p.deliveries_included} encomendas</span>
             <span className="cx-plan-days">Válido por {p.period_days} dias</span>
@@ -287,7 +288,7 @@ export function Plans() {
                 />
               </Card>
             )}
-            {(!d.active || d.active.remaining <= 0) && <PlanGrid plans={d.plans} recommended="plano-plus" />}
+            {(!d.active || d.active.remaining <= 0) && <PlanGrid plans={d.plans} recommended={d.recommended_plan_id} supplement={d.express_supplement_cents} />}
           </div>
         )}
       </Loaded>

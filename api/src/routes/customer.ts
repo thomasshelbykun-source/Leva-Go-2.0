@@ -38,7 +38,7 @@ r.get('/places/reverse', async (c) => {
 /** Bairros activos: o cliente escreve o nome do bairro de recolha e de entrega. */
 r.get('/bairros', async (c) => {
   requireRole(c, 'customer');
-  return c.json(await all(c.env.DB, 'SELECT id, name, city FROM bairros WHERE active = 1 ORDER BY lower(name)'));
+  return c.json(await all(c.env.DB, 'SELECT id, name, city, (lat IS NULL) AS needs_point FROM bairros WHERE active = 1 ORDER BY lower(name)'));
 });
 
 r.get('/addresses', async (c) => {
@@ -110,20 +110,29 @@ r.get('/slots', async (c) => {
 r.post('/quotes', async (c) => {
   const u = requireRole(c, 'customer');
   const body = (await c.req.json()) as Record<string, unknown>;
-  // Locais por bairro: o servidor usa o ponto central do bairro (nunca coordenadas do cliente).
+  // Um centro cadastrado tem prioridade. Uma morada escolhida pelo cliente passa pela validação de cobertura.
   const viaBairro: Record<string, boolean> = {};
   for (const k of ['pickup', 'dropoff'] as const) {
-    const p = body?.[k] as { bairro_id?: unknown; reference?: unknown } | undefined;
+    const p = body?.[k] as { bairro_id?: unknown; reference?: unknown; point?: { lat?: unknown; lon?: unknown; text?: unknown } } | undefined;
     if (p && typeof p === 'object' && 'bairro_id' in p) {
       const label = k === 'pickup' ? 'recolha' : 'entrega';
       if (typeof p.bairro_id !== 'string') throw bad('bairro', `Escolha o bairro de ${label}.`);
       if (p.reference !== undefined && p.reference !== null && (typeof p.reference !== 'string' || p.reference.length > 200))
         throw bad('referencia', 'A referência tem no máximo 200 caracteres.');
-      const bairro = await one<{ name: string; lat: number; lon: number }>(c.env.DB, 'SELECT name, lat, lon FROM bairros WHERE id = ? AND active = 1', p.bairro_id);
+      const bairro = await one<{ name: string; lat: number | null; lon: number | null }>(c.env.DB, 'SELECT name, lat, lon FROM bairros WHERE id = ? AND active = 1', p.bairro_id);
       if (!bairro) throw bad('bairro', `O bairro de ${label} não está na nossa área de serviço.`);
       const ref = typeof p.reference === 'string' ? p.reference.trim() : '';
-      body[k] = { lat: Number(bairro.lat), lon: Number(bairro.lon), text: ref ? `${bairro.name}: ${ref}` : `Bairro ${bairro.name}` };
-      viaBairro[k] = true;
+      if (bairro.lat != null && bairro.lon != null) {
+        body[k] = { lat: bairro.lat, lon: bairro.lon, text: ref ? `${bairro.name}: ${ref}` : `Bairro ${bairro.name}` };
+        viaBairro[k] = true;
+      } else {
+        const location = p.point;
+        if (!location || v.num(-27, -10)(location.lat) || v.num(30, 41)(location.lon)) {
+          throw bad('morada_necessaria', `Indique a morada de ${label} no bairro ${bairro.name}.`);
+        }
+        const address = typeof location.text === 'string' ? location.text.trim().slice(0, 200) : '';
+        body[k] = { lat: location.lat, lon: location.lon, text: [bairro.name, address, ref].filter(Boolean).join(', ') };
+      }
     }
   }
   const b = need<{
@@ -741,14 +750,16 @@ async function activeSubscription(db: Db, customerId: string) {
 
 r.get('/plans', async (c) => {
   const u = requireRole(c, 'customer');
-  const [plans, subs, active] = await Promise.all([
+  const [plans, subs, active, cfg] = await Promise.all([
     all(c.env.DB, "SELECT id, name, description, price_cents, period_days, deliveries_included, max_weight_kg, service_types FROM subscription_plans WHERE status = 'published' ORDER BY price_cents"),
     all(c.env.DB, 'SELECT id, plan_id, status, plan_snapshot, current_period_end, auto_renew, created_at FROM subscriptions WHERE customer_id = ? ORDER BY created_at DESC LIMIT 10', u.id),
     activeSubscription(c.env.DB, u.id),
+    getSetting(c.env.DB, 'plans', { express_supplement_cents: 15000, recommended_plan_id: 'plano-plus' }),
   ]);
   return c.json({
     plans: plans.map((p) => ({ ...p, service_types: parseJson(p.service_types, []) })),
     active,
+    express_supplement_cents: cfg.express_supplement_cents, recommended_plan_id: cfg.recommended_plan_id,
     history: subs.map((s) => ({ ...s, plan_snapshot: parseJson(s.plan_snapshot, {}) })),
   });
 });

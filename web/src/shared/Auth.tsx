@@ -1,4 +1,3 @@
-import { useConfig } from './config';
 import { Legal, legalVersion } from './Legal';
 import { IN_APP } from './inapp';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -147,6 +146,7 @@ export function Login() {
   const nav = useNavigate();
   const loc = useLocation() as { state?: { from?: string } };
   const [phone, setPhone] = useState('');
+  const [emailLogin, setEmailLogin] = useState(false);
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(true);
   const a = useAction();
@@ -203,9 +203,18 @@ export function Login() {
       sub={courier ? 'Acede à tua conta e continua a fazer entregas.' : 'Acede à tua conta e continua a enviar ou receber encomendas.'}
     >
       <form className="au-form" onSubmit={submit}>
-        <IconField icon="phone" label="Número de telefone" hint="Ex.: 84 123 4567">
-          <PhoneInput value={phone} onChange={setPhone} />
-        </IconField>
+        {emailLogin ? (
+          <IconField icon="mail" label="E-mail">
+            <input type="email" autoComplete="username" value={phone} onChange={e => setPhone(e.target.value)} required />
+          </IconField>
+        ) : (
+          <IconField icon="phone" label="Número de telefone" hint="Ex.: 84 123 4567">
+            <PhoneInput value={phone} onChange={setPhone} />
+          </IconField>
+        )}
+        <button type="button" className="au-forgot au-linkbtn" onClick={() => { setEmailLogin(!emailLogin); setPhone(''); }}>
+          {emailLogin ? 'Usar telemóvel' : 'Usar e-mail'}
+        </button>
         <IconField icon="lock" label="Palavra-passe">
           <PasswordInput value={password} onChange={setPassword} placeholder="Introduz a tua palavra-passe" />
         </IconField>
@@ -231,10 +240,7 @@ export function Register() {
   const nav = useNavigate();
   const [params] = useSearchParams();
   const document = params.get('documento');
-  const emailRequired = useConfig()?.registration_sms_available === false;
   const [f, setF] = useState({ name: '', phone: '', email: '', password: '', consent_terms: false, consent_privacy: false });
-  const [ver, setVer] = useState<{ verification_id: string; dev_code?: string } | null>(null);
-  const [code, setCode] = useState('');
   const a = useAction();
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const fieldErr = (k: string) => (a.error?.details as Record<string, string> | null)?.[k];
@@ -245,33 +251,6 @@ export function Register() {
   };
 
   if (document === 'termos' || document === 'privacidade') return <Legal kind={document} onBack={() => nav(-1)} />;
-  if (ver) {
-    return (
-      <AuthPage variant="navy" title={f.email.trim() ? "Confirmar e-mail" : "Confirmar telemóvel"} sub={f.email.trim() ? `Enviámos um código para ${f.email}. Vê também a pasta de spam.` : `Enviámos um código por SMS para ${f.phone}.`}>
-        <form
-          className="au-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const r = await a.run(() => s.api.post<{ token: string }>('/auth/register/verify', { verification_id: ver.verification_id, code }));
-            if (r) await done(r.token);
-          }}
-        >
-          {ver.dev_code && <Notice tone="warn">Ambiente de teste: o código é {ver.dev_code}</Notice>}
-          <IconField icon="mail" label="Código">
-            <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} required />
-          </IconField>
-          <ErrorBox error={a.error} />
-          <SubmitButton busy={a.busy} disabled={code.length !== 6}>
-            Confirmar
-          </SubmitButton>
-          <button type="button" className="au-forgot au-linkbtn" onClick={() => setVer(null)}>
-            Alterar dados
-          </button>
-        </form>
-      </AuthPage>
-    );
-  }
-
   return (
     <AuthPage
       variant="navy"
@@ -283,10 +262,9 @@ export function Register() {
         onSubmit={async (e) => {
           e.preventDefault();
           const r = await a.run(() =>
-            s.api.post<{ token?: string; verification_id?: string; dev_code?: string }>('/auth/register/start', { ...f, legal_version: legalVersion, email: f.email.trim() || undefined, app: s.app }),
+            s.api.post<{ token: string }>('/auth/register/start', { ...f, legal_version: legalVersion, email: f.email.trim() || undefined, app: s.app }),
           );
           if (r?.token) await done(r.token);
-          else if (r?.verification_id) setVer({ verification_id: r.verification_id, dev_code: r.dev_code });
         }}
       >
         <IconField icon="user" label="Nome completo" required error={fieldErr('name')}>
@@ -295,8 +273,8 @@ export function Register() {
         <IconField icon="phone" label="Telemóvel" required hint="Vodacom, Tmcel ou Movitel (8X XXX XXXX)" hintIcon="info" error={fieldErr('phone')}>
           <PhoneInput value={f.phone} onChange={(v) => setF({ ...f, phone: v })} />
         </IconField>
-        <IconField icon="mail" label={emailRequired ? "E-mail" : "E-mail (opcional)"} required={emailRequired} hint={emailRequired ? "Enviamos o código de confirmação para este e-mail." : "Se deixares o e-mail vazio, enviamos o código por SMS."} error={fieldErr('email')}>
-          <input type="email" required={emailRequired} autoComplete="email" value={f.email} onChange={set('email')} placeholder="Ex.: eduardo@gmail.com" />
+        <IconField icon="mail" label="E-mail (opcional)" error={fieldErr('email')}>
+          <input type="email" autoComplete="email" value={f.email} onChange={set('email')} placeholder="Ex.: eduardo@gmail.com" />
         </IconField>
         <IconField icon="lock" label="Palavra-passe" required hint="Mínimo de 8 caracteres, com letras e números." hintIcon="shieldCheck" error={fieldErr('password')}>
           <PasswordInput autoComplete="new-password" value={f.password} onChange={(v) => setF({ ...f, password: v })} placeholder="Cria uma palavra-passe" />
@@ -309,7 +287,7 @@ export function Register() {
         </label>
         <ErrorBox error={a.error} />
         <SubmitButton busy={a.busy} disabled={!f.consent_terms || !f.consent_privacy}>
-          Continuar
+          Criar conta
         </SubmitButton>
         <p className="au-alt">
           Já tens conta? <Link to={`${s.base}/entrar`}>Entrar</Link>

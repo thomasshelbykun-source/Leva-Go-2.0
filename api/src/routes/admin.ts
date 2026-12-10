@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { roadRoute } from '../lib/adapters.js';
 import { all, bad, conflict, files, forbidden, getSetting, need, normalizePhone, notFound, nowIso, one, parseJson, run, uuid, v, type AuthUser, type Ctx, type Env, type Vars } from '../lib/core.js';
 import { checkRoadDistance, pointInPolygon, priceFor, STATUS_LABELS, vehicleCanCarry, type LonLat, type OrderStatus, type PricingRule } from '../lib/domain.js';
-import { custodyStmt } from '../lib/custody.js';
+import { custodyStmt, MAX_PHOTOS } from '../lib/custody.js';
 import { applyPaymentEvent } from './payments.js';
 import { actorRole, auditStmt, guardedBatch, notifyStmt, requireRole, transition, type OrderRow } from '../lib/services.js';
 
@@ -498,19 +498,22 @@ r.post('/plans', async (c) => {
   return c.json({ id }, 201);
 });
 
-/** Editar só é possível em rascunho. Contratos activos guardam as condições originais (snapshot). */
+/** O catálogo pode mudar. Cada subscrição conserva as condições contratadas. */
 r.put('/plans/:id', async (c) => {
   const u = admin(c);
-  const b = need<{ name: string; description?: string; price_cents: number; period_days: number; deliveries_included: number; max_weight_kg: number; service_types: string[] }>(await c.req.json(), planRules);
-  const p = await one<{ status: string }>(c.env.DB, 'SELECT status FROM subscription_plans WHERE id = ?', c.req.param('id'));
+  const input = await c.req.json();
+  const b = need<{ name: string; description?: string; price_cents: number; period_days: number; deliveries_included: number; max_weight_kg: number; service_types: string[] }>(input, planRules);
+  const p = await one<{ status: string; updated_at: string }>(c.env.DB, 'SELECT * FROM subscription_plans WHERE id = ?', c.req.param('id'));
   if (!p) throw notFound();
-  if (p.status !== 'draft') throw conflict('plano_publicado', 'Planos publicados não se editam. Arquive e crie um novo.');
-  await c.env.DB.batch([
-    c.env.DB.prepare('UPDATE subscription_plans SET name=?, description=?, price_cents=?, period_days=?, deliveries_included=?, max_weight_kg=?, service_types=?, updated_at=? WHERE id = ?').bind(
-      b.name, b.description ?? '', b.price_cents, b.period_days, b.deliveries_included, b.max_weight_kg, JSON.stringify(b.service_types), nowIso(), c.req.param('id'),
+  if (p.status !== 'draft' && !u.roles.includes('super_admin')) throw forbidden('Só o super-administrador edita planos publicados ou arquivados.');
+  if (input.expected_updated_at && input.expected_updated_at !== p.updated_at) throw conflict('plano_alterado', 'O plano mudou. Actualize a lista antes de editar.');
+  const changed = await c.env.DB.guarded(
+    c.env.DB.prepare('UPDATE subscription_plans SET name=?, description=?, price_cents=?, period_days=?, deliveries_included=?, max_weight_kg=?, service_types=?, updated_at=? WHERE id=? AND status=? AND updated_at=?').bind(
+      b.name, b.description ?? '', b.price_cents, b.period_days, b.deliveries_included, b.max_weight_kg, JSON.stringify(b.service_types), nowIso(), c.req.param('id'), p.status, p.updated_at,
     ),
-    auditStmt(c.env.DB, who(u), 'plan.update', 'subscription_plan', c.req.param('id'), null, null, b),
-  ]);
+    [auditStmt(c.env.DB, who(u), 'plan.update', 'subscription_plan', c.req.param('id'), null, p, b)],
+  );
+  if (!changed) throw conflict('plano_alterado', 'O plano mudou. Actualize a lista antes de editar.');
   return c.json({ ok: true });
 });
 
@@ -630,8 +633,9 @@ r.get('/pricing', async (c) => {
 
 const ruleCheck = (x: unknown) => {
   if (!Array.isArray(x) || x.length !== 2) return 'Indique as tarifas normal e expressa.';
+  if (new Set(x.map(r => r?.service_type)).size !== 2) return 'Indique uma regra por modalidade.';
   for (const r of x as PricingRule[]) {
-    if (!['normal', 'expressa'].includes(r.service_type)) return 'Modalidade inválida.';
+    if (!r || !['normal', 'expressa'].includes(r.service_type)) return 'Modalidade inválida.';
     for (const k of ['base_cents', 'per_km_cents', 'per_kg_cents', 'min_total_cents'] as const) if (!Number.isInteger(r[k]) || r[k] < 0) return `Valor inválido em ${k}.`;
   }
   return null;
@@ -650,9 +654,25 @@ r.post('/pricing', async (c) => {
   return c.json({ id, version: next }, 201);
 });
 
+r.put('/pricing/:id', async (c) => {
+  const u = admin(c);
+  const id = c.req.param('id');
+  const b = need<{ note: string; rules: PricingRule[] }>(await c.req.json(), { note: v.str(3, 300), rules: ruleCheck });
+  const changed = await c.env.DB.guarded(
+    c.env.DB.prepare("UPDATE pricing_versions SET note=? WHERE id=? AND status='draft'").bind(b.note, id),
+    [
+      ...b.rules.map(rule => c.env.DB.prepare('UPDATE pricing_rules SET base_cents=?, per_km_cents=?, per_kg_cents=?, min_total_cents=? WHERE pricing_version_id=? AND service_type=?')
+        .bind(rule.base_cents, rule.per_km_cents, rule.per_kg_cents, rule.min_total_cents, id, rule.service_type)),
+      auditStmt(c.env.DB, who(u), 'pricing.edit', 'pricing_version', id, b.note, null, b.rules),
+    ],
+  );
+  if (!changed) throw conflict('nao_rascunho', 'Só se pode guardar alterações numa versão em rascunho.');
+  return c.json({ ok: true });
+});
+
 r.post('/pricing/simulate', async (c) => {
   admin(c);
-  const b = need<{ rules: PricingRule[]; distance_km: number; weight_kg: number }>(await c.req.json(), { rules: ruleCheck, distance_km: v.num(0.1, 15), weight_kg: v.num(0.1, 15) });
+  const b = need<{ rules: PricingRule[]; distance_km: number; weight_kg: number }>(await c.req.json(), { rules: ruleCheck, distance_km: v.num(0.1, 25), weight_kg: v.num(0.1, 15) });
   return c.json(b.rules.map((r) => ({ service_type: r.service_type, ...priceFor(r, b.distance_km * 1000, b.weight_kg) })));
 });
 
@@ -716,30 +736,39 @@ r.get('/bairros', async (c) => {
   return c.json(await all(c.env.DB, 'SELECT * FROM bairros ORDER BY city, lower(name)'));
 });
 
-const bairroRules = { name: v.str(2, 60), lat: v.num(-27, -10), lon: v.num(30, 41), ...reasonRule };
+const bairroRules = {
+  name: v.str(2, 60),
+  lat: (x: unknown) => x == null ? null : v.num(-27, -10)(x),
+  lon: (x: unknown) => x == null ? null : v.num(30, 41)(x),
+};
+function validateBairroPoint(b: { lat?: number; lon?: number }) {
+  if ((b.lat == null) !== (b.lon == null)) throw bad('ponto', 'Escolha um ponto completo no mapa.');
+}
 
 r.post('/bairros', async (c) => {
   const u = admin(c);
-  const b = need<{ name: string; lat: number; lon: number; city?: string; reason: string }>(await c.req.json(), { ...bairroRules, city: v.optStr(60) });
+  const b = need<{ name: string; lat?: number; lon?: number; city?: string; reason?: string }>(await c.req.json(), { ...bairroRules, city: v.optStr(60), reason: v.optStr(500) });
+  validateBairroPoint(b);
   const city = b.city?.trim() || 'Quelimane';
   if (await one(c.env.DB, 'SELECT 1 FROM bairros WHERE city = ? AND lower(name) = lower(?)', city, b.name)) throw conflict('bairro_existe', 'Já existe um bairro com este nome.');
   const id = uuid();
   await c.env.DB.batch([
     c.env.DB.prepare('INSERT INTO bairros (id, city, name, lat, lon, updated_by) VALUES (?,?,?,?,?,?)').bind(id, city, b.name, b.lat, b.lon, u.id),
-    auditStmt(c.env.DB, who(u), 'bairro.create', 'bairro', id, b.reason, null, b),
+    auditStmt(c.env.DB, who(u), 'bairro.create', 'bairro', id, b.reason || 'Adicionar bairro', null, b),
   ]);
   return c.json({ id }, 201);
 });
 
 r.put('/bairros/:id', async (c) => {
   const u = admin(c);
-  const b = need<{ name: string; lat: number; lon: number; active: boolean; reason: string }>(await c.req.json(), { ...bairroRules, active: v.bool() });
+  const b = need<{ name: string; lat?: number; lon?: number; active: boolean; reason: string }>(await c.req.json(), { ...bairroRules, active: v.bool(), ...reasonRule });
+  validateBairroPoint(b);
   const before = await one<{ city: string }>(c.env.DB, 'SELECT * FROM bairros WHERE id = ?', c.req.param('id'));
   if (!before) throw notFound();
   if (await one(c.env.DB, 'SELECT 1 FROM bairros WHERE city = ? AND lower(name) = lower(?) AND id <> ?', before.city, b.name, c.req.param('id')))
     throw conflict('bairro_existe', 'Já existe um bairro com este nome.');
   await c.env.DB.batch([
-    c.env.DB.prepare('UPDATE bairros SET name = ?, lat = ?, lon = ?, active = ?, updated_by = ?, updated_at = ? WHERE id = ?').bind(b.name, b.lat, b.lon, b.active ? 1 : 0, u.id, nowIso(), c.req.param('id')),
+    c.env.DB.prepare('UPDATE bairros SET name = ?, lat = COALESCE(?, lat), lon = COALESCE(?, lon), active = ?, updated_by = ?, updated_at = ? WHERE id = ?').bind(b.name, b.lat, b.lon, b.active ? 1 : 0, u.id, nowIso(), c.req.param('id')),
     auditStmt(c.env.DB, who(u), 'bairro.update', 'bairro', c.req.param('id'), b.reason, before, b),
   ]);
   return c.json({ ok: true });
@@ -925,13 +954,20 @@ r.put('/commission', async (c) => {
   return c.json({ platform_bps: b.platform_bps, version: b.version + 1 });
 });
 
-const EDITABLE_SETTINGS = ['company', 'limits', 'payments', 'courier_pay', 'scheduling', 'service_types', 'app', 'plans'];
+const EDITABLE_SETTINGS = ['company', 'limits', 'payments', 'courier_pay', 'scheduling', 'service_types', 'app', 'plans', 'custody'];
 
 r.put('/settings/:key', async (c) => {
   const u = admin(c);
   const key = c.req.param('key');
   if (!EDITABLE_SETTINGS.includes(key)) throw notFound();
   const b = need<{ value: Record<string, unknown>; reason: string }>(await c.req.json(), { value: (x) => (x && typeof x === 'object' && !Array.isArray(x) ? null : 'Valor inválido.'), ...reasonRule });
+  if (key === 'plans' && b.value.express_supplement_cents !== undefined && v.int(0, 100000000)(b.value.express_supplement_cents)) throw bad('suplemento', 'Indique um suplemento válido em centavos.');
+  if (key === 'custody') {
+    const rules = { pickup_code_required: v.bool(), seal_required: v.bool(), declaration_version: v.str(1, 100),
+      pickup_photos_min: v.int(0, MAX_PHOTOS), dropoff_photos_min: v.int(0, MAX_PHOTOS), otp_risk_threshold: v.int(1, 100),
+      max_declared_value_cents: (x: unknown) => x === null ? null : v.int(0, 2147483647)(x) };
+    need(b.value, rules);
+  }
   if (key === 'courier_pay') {
     const share = b.value.independent_share_bps;
     const own = b.value.own_per_delivery_cents;
@@ -942,7 +978,7 @@ r.put('/settings/:key', async (c) => {
     // Peso aprovado: 15 kg no máximo. A distância segue a cobertura de Quelimane (máximo de 25 km por estrada).
     if (!(Number(l.max_weight_kg) > 0 && Number(l.max_weight_kg) <= 15 && Number.isInteger(l.max_road_distance_m) && Number(l.max_road_distance_m) > 0 && Number(l.max_road_distance_m) <= 25000)) throw bad('limites', 'O peso máximo é 15 kg e a distância máxima é 25 km por estrada.');
   }
-  if (['payments', 'limits'].includes(key) && !u.roles.includes('super_admin')) throw forbidden('Só o super-administrador altera pagamentos e limites.');
+  if (['payments', 'limits', 'custody'].includes(key) && !u.roles.includes('super_admin')) throw forbidden('Esta definição exige um super-administrador.');
   const before = await one<{ value: string }>(c.env.DB, 'SELECT value FROM system_settings WHERE key = ?', key);
   await c.env.DB.batch([
     c.env.DB.prepare('INSERT INTO system_settings (key, value, updated_by) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = system_settings.version + 1, updated_by = excluded.updated_by, updated_at = ?').bind(key, JSON.stringify(b.value), u.id, nowIso()),

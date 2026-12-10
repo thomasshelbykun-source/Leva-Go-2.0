@@ -20,7 +20,7 @@ export function Dashboard() {
   const { api } = useSession();
   const queue = useLoad(() => api.get<Dispatch>('/admin/dispatch'), [], 30_000);
   const [selected, setSelected] = useState<DispatchOrder | null>(null);
-  const [history, setHistory] = useState(false);
+  const [history, setHistory] = useState(true);
   return <Page title="Operação de hoje" wide className="dispatch-page">
     <Loaded q={queue}>{({ totals, items, alerts }) => <>
       <div className="dispatch-stats">

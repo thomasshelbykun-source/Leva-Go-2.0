@@ -108,6 +108,12 @@ app.onError((err, c) => {
   if (pgError.code === 'P0001' && err.message.includes('refund_exceeds_paid_amount')) {
     return c.json({error: 'valor', message: 'O valor disponível para reembolso mudou. Actualiza o pagamento.'}, 409);
   }
+  if (pgError.code === '23505' && pgError.constraint === 'users_email_login') {
+    return c.json({ error: 'email_em_uso', message: 'Este email já está noutra conta.' }, 409);
+  }
+  if (pgError.code === '23505' && pgError.constraint === 'ux_bairros_nome') {
+    return c.json({ error: 'bairro_existe', message: 'Já existe um bairro com este nome.' }, 409);
+  }
   if (pgError.code === '23505' && pgError.constraint === 'refunds_transfer_reference') {
     return c.json({error: 'referencia_em_uso', message: 'A referência desta transferência já foi registada.'}, 409);
   }
@@ -137,7 +143,7 @@ app.get('/v1/config', async (c) => {
   return c.json({
     ...envFlags(c.env),
     ...settings,
-    api_revision: 13,
+    api_revision: 14,
     hours,
     open_now: now.ok,
     zones: zones.map((z) => ({ ...z, polygon: parseJson(z.polygon, []) })),

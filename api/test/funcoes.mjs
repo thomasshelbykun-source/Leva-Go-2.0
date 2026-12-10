@@ -35,10 +35,14 @@ export async function testarFuncoes(ctx) {
   const abl = await api('GET', '/admin/bairros', { token: adminToken });
   ok(abl.status === 200 && abl.data.length >= 19, 'admin vê todos os bairros');
   ok((await api('GET', '/admin/bairros', { token: cli.token })).status === 403, 'cliente não vê a gestão de bairros');
-  const nb = await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Bairro de Teste', lat: -17.87, lon: 36.89, reason: R } });
+  const nb = await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Bairro de Teste' } });
   ok(nb.status === 201 && nb.data.id, 'admin cria bairro (auditado)');
   ok((await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'bairro de teste', lat: -17.87, lon: 36.89, reason: R } })).status === 409, 'nome repetido é rejeitado');
-  ok((await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Sem Motivo', lat: -17.87, lon: 36.89 } })).status === 400, 'criar bairro exige motivo');
+  const quoteForNewBairro = { pickup: { bairro_id: nb.data.id }, dropoff: { bairro_id: 'bairro-coalane' }, weight_kg: 1, service_type: 'normal' };
+  const priceWithPoint = point => api('POST', '/quotes', { token: cli.token, body: { ...quoteForNewBairro, pickup: { ...quoteForNewBairro.pickup, point } } });
+  ok((await priceWithPoint()).data.error === 'morada_necessaria', 'bairro sem centro pede o local real antes de cotar');
+  ok((await priceWithPoint({lat: -17.879, lon: 36.888, text: 'Casa 12'})).status === 200, 'uma morada coberta permite cotar o novo bairro');
+  ok((await priceWithPoint({lat: -25, lon: 32})).data.error === 'fora_cobertura', 'a morada de um novo bairro respeita a cobertura');
   ok((await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Longe', lat: 10, lon: 36.89, reason: R } })).status === 400, 'coordenadas fora de Moçambique são rejeitadas');
   ok((await api('PUT', `/admin/bairros/${nb.data.id}`, { token: adminToken, body: { name: 'Coalane', lat: -17.87, lon: 36.89, active: true, reason: R } })).status === 409, 'renomear para nome existente é rejeitado');
   ok((await api('PUT', `/admin/bairros/${nb.data.id}`, { token: adminToken, body: { name: 'Bairro de Teste', lat: -17.871, lon: 36.891, active: false, reason: R } })).status === 200, 'admin desactiva o bairro');
@@ -227,7 +231,12 @@ export async function testarFuncoes(ctx) {
   ok(np.status === 201 && np.data.id, 'admin cria plano em rascunho');
   ok((await api('POST', '/admin/plans', { token: adminToken, body: { ...planBody, service_types: ['voo'] } })).status === 400, 'modalidade de plano inválida é rejeitada');
   ok((await api('PUT', `/admin/plans/${np.data.id}`, { token: adminToken, body: { ...planBody, price_cents: 55000 } })).status === 200, 'admin edita plano em rascunho');
-  ok((await api('PUT', `/admin/plans/${plan.id}`, { token: adminToken, body: planBody })).status === 409, 'plano publicado não se edita');
+  ok((await api('PUT', `/admin/plans/${plan.id}`, { token: admin2Token, body: planBody })).status === 403, 'editar plano publicado exige super-admin');
+  ok((await api('PUT', `/admin/plans/${plan.id}`, { token: adminToken, body: planBody })).status === 200, 'super-admin edita plano publicado');
+  const catalog = await api('GET', '/plans', { token: cli.token });
+  ok(catalog.data.plans.some(p => p.id === plan.id && p.name === planBody.name && p.price_cents === planBody.price_cents), 'cliente recebe plano actualizado');
+  const original = await api('GET', '/subscriptions/'+sub.data.id, { token: sc.token });
+  ok(original.data.price_cents === plan.price_cents && original.data.plan_name === plan.name, 'subscrição contratada conserva preço e nome originais');
 
   console.log('Admin: pagamentos e reembolsos');
   const pays = await api('GET', '/admin/payments', { token: adminToken });
@@ -253,6 +262,7 @@ export async function testarFuncoes(ctx) {
   ok((await api('POST', '/admin/pricing/simulate', { token: adminToken, body: { rules: [rules[0]], distance_km: 3, weight_kg: 2 } })).status === 400, 'simulação sem as duas modalidades é rejeitada');
   const pv = await api('POST', '/admin/pricing', { token: adminToken, body: { note: 'Rascunho de teste', rules } });
   ok(pv.status < 300 && pv.data.id, 'admin cria rascunho de preços');
+  ok((await api('PUT', `/admin/pricing/${pv.data.id}`, { token: adminToken, body: {note:'Tarifas ajustadas', rules} })).status === 200, 'editar tarifário em rascunho');
   ok((await api('POST', `/admin/pricing/${pv.data.id}/publish`, { token: adminToken, body: { approved_confirmation: false, reason: R } })).status === 400, 'publicar preços exige confirmação da direcção');
 
   console.log('Admin: relatórios');
