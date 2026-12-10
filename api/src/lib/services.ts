@@ -7,12 +7,18 @@ import { canTransition, courierEarning, STATUS_LABELS, type Actor, type HoursRow
 // Com «Manter sessão iniciada» (por omissão), a sessão dura estes dias. Sem a opção, dura 1 dia.
 const SESSION_DAYS: Record<AppName, number> = { cliente: 60, estafeta: 30, admin: 7 };
 
-export async function createSession(db: Db, userId: string, app: AppName, remember = true) {
+export async function prepareSession(db: Db, userId: string, app: AppName, remember = true) {
   const token = randomToken();
   const days = remember ? SESSION_DAYS[app] : 1;
   const expires = new Date(Date.now() + days * 86_400_000).toISOString();
-  await run(db, 'INSERT INTO sessions (id, user_id, token_hash, app, expires_at) VALUES (?,?,?,?,?)', uuid(), userId, await sha256(token), app, expires);
-  return { token, expires_at: expires };
+  const stmt = db.prepare('INSERT INTO sessions (id, user_id, token_hash, app, expires_at) VALUES (?,?,?,?,?)').bind(uuid(), userId, await sha256(token), app, expires);
+  return { stmt, session: { token, expires_at: expires } };
+}
+
+export async function createSession(db: Db, userId: string, app: AppName, remember = true) {
+  const { stmt, session } = await prepareSession(db, userId, app, remember);
+  await stmt.run();
+  return session;
 }
 
 export async function loadSession(db: Db, token: string): Promise<AuthUser | null> {

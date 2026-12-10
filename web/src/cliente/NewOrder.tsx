@@ -144,8 +144,8 @@ export function NewOrder() {
   const getQuote = async () => {
     const q = await a.run(() =>
       api.post<Quote>('/quotes', {
-        pickup: { bairro_id: pickup!.bairro.id, reference: pickup!.reference.trim() || undefined },
-        dropoff: { bairro_id: dropoff!.bairro.id, reference: dropoff!.reference.trim() || undefined },
+        pickup: { bairro_id: pickup!.bairro.id, point: pickup!.point, reference: pickup!.reference.trim() || undefined },
+        dropoff: { bairro_id: dropoff!.bairro.id, point: dropoff!.point, reference: dropoff!.reference.trim() || undefined },
         weight_kg: weight,
         service_type: service,
         scheduled_at: when === 'agendar' ? slot : null,
@@ -253,16 +253,16 @@ export function NewOrder() {
       {step === 'locais' && (
         <div className="ad-step">
           {bairros.error && <ErrorBox error={bairros.error} retry={bairros.reload} />}
-          <BairroField
+          <BairroField kind="pickup"
             question={recolha ? 'Em que bairro fica o estabelecimento?' : 'Em que bairro recolhemos?'}
             placeholder="Escreve o nome do bairro"
             bairros={bairros.data ?? []}
             value={pickup}
             onChange={setPickup}
           />
-          <BairroField question="Em que bairro entregamos?" placeholder="Escreve o nome do bairro" bairros={bairros.data ?? []} value={dropoff} onChange={setDropoff} />
+          <BairroField kind="dropoff" question="Em que bairro entregamos?" placeholder="Escreve o nome do bairro" bairros={bairros.data ?? []} value={dropoff} onChange={setDropoff} />
           {bairros.loading && <small className="cx-note">A carregar os bairros…</small>}
-          <button type="button" className="cx-continue" disabled={!pickup || !dropoff} onClick={() => setStep('detalhes')}>
+          <button type="button" className="cx-continue" disabled={!pickup || !dropoff || (pickup.bairro.needs_point && !pickup.point) || (dropoff.bairro.needs_point && !dropoff.point)} onClick={() => setStep('detalhes')}>
             Continuar <Icon name="arrowRight" size={26} />
           </button>
         </div>

@@ -322,7 +322,7 @@ export function Zones() {
     }
   };
   return (
-    <Page title="Zonas e cobertura" wide>
+    <Page title="Zonas e cobertura" wide actions={<Link to="/admin/bairros?adicionar=1">+ Adicionar bairro</Link>}>
       <Loaded q={q}>
         {(zones) => (
           <div className="grid-main">
@@ -404,99 +404,73 @@ export function Zones() {
   );
 }
 
-/** Bairros que o cliente pode escrever. O ponto central entra no cálculo da distância e do preço. */
 export function Bairros() {
   const { api } = useSession();
-  const q = useLoad(() => api.get<any[]>('/admin/bairros'), []);
-  const empty = { id: '', name: '', lat: '', lon: '', active: true };
-  const [edit, setEdit] = useState<typeof empty | null>(null);
+  const [params] = useSearchParams();
+  type Bairro = { id: string; name: string; active: number; lat: number | null; lon: number | null };
+  const q = useLoad(() => api.get<Bairro[]>('/admin/bairros'), []);
+  const empty = { id: '', name: '', active: true };
+  const [edit, setEdit] = useState<typeof empty | null>(params.has('adicionar') ? empty : null);
+  const [showMap, setShowMap] = useState(false);
+  const [marking, setMarking] = useState(false);
+  const [pin, setPin] = useState<{ lat: number; lon: number } | null>(null);
   const [reason, setReason] = useState('');
   const [find, setFind] = useState('');
   const [saved, setSaved] = useState('');
   const a = useAction();
-  const lat = Number(String(edit?.lat ?? '').replace(',', '.'));
-  const lon = Number(String(edit?.lon ?? '').replace(',', '.'));
-  const pointOk = !!edit && edit.lat !== '' && edit.lon !== '' && lat >= -27 && lat <= -10 && lon >= 30 && lon <= 41;
-  const valid = !!edit && edit.name.trim().length >= 2 && pointOk && reason.trim().length >= 3;
-  const startNew = () => {
-    setEdit(empty);
-    setReason('Novo bairro');
+  const start = (bairro?: Bairro) => {
+    setEdit(bairro ? { id: bairro.id, name: bairro.name, active: !!bairro.active } : empty);
+    setMarking(false);
+    setPin(null);
+    setReason('');
     setSaved('');
   };
   const save = async (another: boolean) => {
     if (!edit) return;
-    const body = { name: edit.name.trim(), lat, lon, active: edit.active, reason };
-    if (await a.run(() => (edit.id ? api.put(`/admin/bairros/${edit.id}`, body) : api.post('/admin/bairros', body)))) {
-      setSaved(`«${body.name}» guardado.`);
-      if (another) setEdit(empty);
-      else setEdit(null);
-      if (!another) setReason('');
+    const name = edit.name.trim();
+    const result = await a.run(() => edit.id
+      ? api.put(`/admin/bairros/${edit.id}`, { name, active: edit.active, reason, ...pin })
+      : api.post('/admin/bairros', { name }));
+    if (result) {
+      start();
+      if (!another) setEdit(null);
+      setSaved(`«${name}» guardado.`);
       q.reload();
     }
   };
+  const valid = edit && edit.name.trim().length >= 2 && (!edit.id || reason.trim().length >= 3);
   const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   return (
-    <Page title="Bairros" wide actions={<Button onClick={startNew}>+ Adicionar bairro</Button>}>
-      <Notice>O cliente escolhe a recolha e a entrega pelo nome do bairro. A distância e o preço são calculados entre os pontos centrais dos bairros.</Notice>
-      {saved && !edit && <Notice tone="ok">{saved}</Notice>}
-      <Loaded q={q}>
-        {(list) => (
-          <div className="grid-main">
-            <div className="stack">
-              {edit ? (
-                <Card className="stack">
-                  <h3>{edit.id ? 'Editar bairro' : 'Novo bairro'}</h3>
-                  {saved && <Notice tone="ok">{saved} Pode adicionar o próximo.</Notice>}
-                  <Field label="Nome do bairro">
-                    <input value={edit.name} maxLength={60} autoFocus placeholder="Ex.: Sagrada Família" onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
-                  </Field>
-                  <div className="grid-2">
-                    <Field label="Latitude"><input inputMode="decimal" value={edit.lat} placeholder="-17.8790" onChange={(e) => setEdit({ ...edit, lat: e.target.value })} /></Field>
-                    <Field label="Longitude"><input inputMode="decimal" value={edit.lon} placeholder="36.8880" onChange={(e) => setEdit({ ...edit, lon: e.target.value })} /></Field>
-                  </div>
-                  {!pointOk && <small className="muted">Toque no mapa ou escreva a latitude e a longitude.</small>}
-                  {edit.id && <label className="check"><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Activo (aparece ao cliente)</label>}
-                  <Field label="Motivo da alteração"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
-                  <ErrorBox error={a.error} />
-                  <div className="row-end wrap">
-                    <Button kind="ghost" onClick={() => { setEdit(null); setSaved(''); }}>Cancelar</Button>
-                    {!edit.id && <Button kind="secondary" busy={a.busy} disabled={!valid} onClick={() => void save(true)}>Guardar e adicionar outro</Button>}
-                    <Button busy={a.busy} disabled={!valid} onClick={() => void save(false)}>Guardar</Button>
-                  </div>
-                </Card>
-              ) : null}
-              {edit && <Notice>Toque no mapa, no centro do bairro. O ponto fica marcado a laranja e a latitude e a longitude ficam preenchidas.</Notice>}
-              <MapView
-                height={420}
-                markers={[
-                  ...list.filter((b) => b.active && b.id !== edit?.id).map((b) => ({ lat: Number(b.lat), lon: Number(b.lon), kind: 'area' as const, title: b.name })),
-                  ...(pointOk ? [{ lat, lon, kind: 'dropoff' as const, title: edit?.name || 'Novo bairro' }] : []),
-                ]}
-                onClick={edit ? (la, lo) => setEdit({ ...edit, lat: la.toFixed(5), lon: lo.toFixed(5) }) : undefined}
-              />
-            </div>
-            <div className="stack">
-              <Card className="stack">
-                <div className="row-between">
-                  <h3>{list.filter((b) => b.active).length} bairros activos</h3>
-                </div>
-                <input type="search" placeholder="Procurar bairro" aria-label="Procurar bairro" value={find} onChange={(e) => setFind(e.target.value)} />
-                <Table
-                  head={['Bairro', 'Ponto central', 'Estado', '']}
-                  rows={list
-                    .filter((b) => !find.trim() || norm(b.name).includes(norm(find.trim())))
-                    .map((b) => [
-                      b.name,
-                      `${Number(b.lat).toFixed(4)}, ${Number(b.lon).toFixed(4)}`,
-                      <Badge key="s" tone={b.active ? 'ok' : 'muted'}>{b.active ? 'Activo' : 'Inactivo'}</Badge>,
-                      <button key="e" className="link" onClick={() => { setEdit({ id: b.id, name: b.name, lat: String(b.lat), lon: String(b.lon), active: !!b.active }); setReason(''); setSaved(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Editar</button>,
-                    ])}
-                />
-              </Card>
-            </div>
-          </div>
-        )}
-      </Loaded>
+    <Page title="Bairros" wide actions={<Button onClick={() => start()}>+ Adicionar bairro</Button>}>
+      {saved && <Notice tone="ok">{saved}</Notice>}
+      {edit && <Card><form className="stack" onSubmit={e => { e.preventDefault(); if (valid && !a.busy) void save(false); }}>
+        <h3>{edit.id ? 'Editar bairro' : 'Novo bairro'}</h3>
+        <Field label="Nome do bairro"><input required minLength={2} maxLength={60} autoFocus value={edit.name}
+          onChange={e => setEdit({ ...edit, name: e.target.value })} /></Field>
+        {edit.id && <>
+          <label className="check"><input type="checkbox" checked={edit.active} onChange={e => setEdit({ ...edit, active: e.target.checked })} /> Activo</label>
+          <button type="button" className="link" onClick={() => setMarking(!marking)}>Marcar centro no mapa</button>
+          {marking && <MapView height={240} markers={pin ? [{ ...pin, kind: 'area', title: edit.name }] : []}
+            onClick={(lat, lon) => setPin({ lat, lon })} />}
+          <Field label="Motivo da alteração"><input value={reason} onChange={e => setReason(e.target.value)} /></Field>
+        </>}
+        <ErrorBox error={a.error} />
+        <div className="row-end wrap">
+          <Button type="button" kind="ghost" onClick={() => setEdit(null)}>Cancelar</Button>
+          {!edit.id && <Button type="button" kind="secondary" busy={a.busy} disabled={!valid} onClick={() => void save(true)}>Guardar e adicionar outro</Button>}
+          <Button type="submit" busy={a.busy} disabled={!valid}>Guardar</Button>
+        </div>
+      </form></Card>}
+      <Loaded q={q}>{list => <Card className="stack">
+        <h3>{list.filter(b => b.active).length} bairros activos</h3>
+        <input type="search" placeholder="Procurar bairro" aria-label="Procurar bairro" value={find} onChange={e => setFind(e.target.value)} />
+        <Table head={['Bairro', 'Estado', '']} rows={list.filter(b => norm(b.name).includes(norm(find.trim()))).map(b => [
+          b.name, <Badge tone={b.active ? 'ok' : 'muted'}>{b.active ? 'Activo' : 'Inactivo'}</Badge>,
+          <button className="link" onClick={() => { start(b); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Editar</button>,
+        ])} />
+        <button type="button" className="link" aria-expanded={showMap} onClick={() => setShowMap(!showMap)}>Mapa dos bairros</button>
+        {showMap && <MapView height={320} markers={list.flatMap(b => b.active && b.lat != null && b.lon != null ? [{ lat: b.lat, lon: b.lon, kind: 'area' as const, title: b.name }] : [])} />}
+      </Card>}</Loaded>
     </Page>
   );
 }

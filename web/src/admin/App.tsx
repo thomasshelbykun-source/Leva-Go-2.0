@@ -28,7 +28,7 @@ const GROUPS: { name: string; icon: IconName; items: Entry[] }[] = [
   ] },
 ];
 const QUICK: Entry[] = [
-  ['', 'home', 'Início'], ['encomendas', 'box', 'Encomendas'], ['estafetas', 'scooter', 'Estafetas'],
+  ['', 'home', 'Início'], ['encomendas', 'box', 'Encomendas'], ['estafetas', 'scooter', 'Estafetas'], ['clientes', 'users', 'Clientes'],
 ];
 
 function Shell() {
@@ -37,10 +37,10 @@ function Shell() {
   const [open, setOpen] = useState(false);
   const section = loc.pathname.split('/')[2] || '';
   const activeGroup = GROUPS.find(group => group.items.some(([path]) => path === section));
-  const [expanded, setExpanded] = useState(activeGroup?.name);
+  const [closed, setClosed] = useState<string[]>([]);
   const aside = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => setExpanded(activeGroup?.name), [activeGroup]);
+  useEffect(() => { if (activeGroup) setClosed(groups => groups.filter(name => name !== activeGroup.name)); }, [activeGroup]);
   useEffect(() => {
     if (!open) return;
     aside.current?.querySelector<HTMLButtonElement>('.aside-close')?.focus();
@@ -75,11 +75,11 @@ function Shell() {
           </NavLink>
           {GROUPS.map((group, index) => (
             <div className="admin-group" key={group.name}>
-              <button type="button" className={group === activeGroup ? 'current' : ''} aria-expanded={expanded === group.name}
-                aria-controls={`admin-group-${index}`} onClick={() => setExpanded(expanded === group.name ? undefined : group.name)}>
+              <button type="button" className={group === activeGroup ? 'current' : ''} aria-expanded={!closed.includes(group.name)}
+                aria-controls={`admin-group-${index}`} onClick={() => setClosed(groups => groups.includes(group.name) ? groups.filter(name => name !== group.name) : [...groups, group.name])}>
                 <Icon name={group.icon} size={19} /><span>{group.name}</span><Icon name="chevronRight" size={15} />
               </button>
-              <div id={`admin-group-${index}`} hidden={expanded !== group.name}>
+              <div id={`admin-group-${index}`} hidden={closed.includes(group.name)}>
                 {group.items.map(([path, , label]) => <NavLink key={path} to={`${BASE}/${path}`} onClick={() => setOpen(false)}>{label}</NavLink>)}
               </div>
             </div>

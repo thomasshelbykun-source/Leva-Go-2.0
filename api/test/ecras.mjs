@@ -307,7 +307,7 @@ export async function testarEcras(ctx) {
       await page.getByRole('dialog').waitFor({ state: 'hidden' });
       ok((await api('GET', orderLink.replace('/encomendas/', '/orders/'), { token: adminToken })).data.status === 'ATRIBUIDO', 'atribuição na fila actualiza a encomenda');
       await page.getByRole('button', { name: 'Mais', exact: true }).click();
-      await page.getByRole('button', { name: 'Financeiro' }).click();
+      ok(await page.getByRole('link', { name: 'Tarifas de entrega' }).isVisible(), 'as opções financeiras ficam visíveis ao abrir o menu');
       await page.getByRole('link', { name: 'Comissão da LevaGo', exact: true }).click();
       await page.getByRole('heading', { name: 'Simular uma entrega' }).waitFor();
       ok(await page.getByRole('heading', { name: 'Simular uma entrega' }).isVisible(), 'menu móvel abre o simulador de comissão');
@@ -357,8 +357,7 @@ export async function testarEcras(ctx) {
       const { page, errors, context } = await open('admin', '/admin/bairros');
       await page.getByRole('button', { name: '+ Adicionar bairro' }).click();
       await page.getByLabel('Nome do bairro').fill('Saguar Teste');
-      await page.locator('.leaflet-container').click({ position: { x: 120, y: 140 } });
-      ok((await page.getByLabel('Latitude').inputValue()) !== '', 'Bairros: tocar no mapa preenche o ponto central');
+      ok(await page.getByLabel('Latitude').count() === 0 && await page.getByLabel('Longitude').count() === 0, 'Bairros: adicionar só pede o nome');
       await page.getByRole('button', { name: 'Guardar e adicionar outro' }).click();
       await page.getByText('«Saguar Teste» guardado.').waitFor({ timeout: 10000 });
       ok((await page.getByLabel('Nome do bairro').inputValue()) === '', 'Bairros: depois de guardar, o formulário fica pronto para o próximo bairro');
