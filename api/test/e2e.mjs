@@ -100,6 +100,7 @@ async function main() {
     ok((await api('POST', '/admin/admins', { token: admin2Token, body: { phone: '841000002', role: 'super_admin', grant: true, reason: 'auto' } })).status === 403, 'admin não se atribui privilégios');
 
     const cli = await register('Carla Cliente', '842000001');
+    ok(!!await login('u842000001@teste.levago.mz', 'cliente'), 'O e-mail registado permite entrar com a palavra-passe');
     ok((await api('POST', '/auth/login', { body: { phone: '842000001', password: 'segredo123', app: 'admin' } })).status === 403, 'cliente não entra no painel admin');
     ok((await api('GET', '/admin/orders', { token: cli.token })).status === 403, 'cliente não acede a rotas admin');
     const dup = await api('POST', '/auth/register/start', { body: { name: 'Xavier', phone: '842000001', email: 'xavier@teste.levago.mz', password: 'segredo123', legal_version: '2026-12-07', consent_terms: true, consent_privacy: true, app: 'cliente' } });
@@ -421,7 +422,6 @@ async function main() {
     ok(sms.status === 201 && sms.data.token && !sms.data.verification_id, 'Registo directo também funciona apenas com telemóvel');
     const checks = await adminSql(dbUrl, "SELECT COUNT(*)::int AS n FROM phone_verifications WHERE purpose = 'register'");
     ok(checks.rows[0].n === 0, 'Registo com ou sem e-mail não gera códigos');
-    ok(!!await login('u842000001@teste.levago.mz', 'cliente'), 'O e-mail registado permite entrar com a palavra-passe');
     const reset = await api('POST','/auth/reset/start',{body:{phone:phoneOnly.phone}});
     const resetDone = await api('POST','/auth/reset/finish',{body:{verification_id:reset.data.verification_id,code:reset.data.dev_code,password:'nova-conta123'}});
     ok(resetDone.status === 200, 'Conta sem e-mail recupera o acesso com o código SMS');
