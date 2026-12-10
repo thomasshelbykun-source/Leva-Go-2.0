@@ -7,6 +7,7 @@ export interface PublicConfig {
   open_now: boolean;
   zones: { id: string; name: string; kind: 'coverage' | 'restricted'; polygon: [number, number][]; city: string }[];
   registration_sms_available?: boolean;
+  registration_email_available?: boolean;
   app?: { android_release_build?: number };
   payment_methods: { paysuite: boolean; mpesa: boolean; emola: boolean; sandbox: boolean; na_entrega: boolean };
   pricing_published: boolean;

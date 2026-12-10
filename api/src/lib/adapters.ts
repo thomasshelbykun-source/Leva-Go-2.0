@@ -83,6 +83,14 @@ export async function reversePlace(env: Env, lat: number, lon: number): Promise<
 }
 
 // ------------------------------------------------------------------ SMS / OTP
+export function registrationChannels(env: Pick<Env, 'ENVIRONMENT' | 'RESEND_API_KEY' | 'SMS_PROVIDER_URL' | 'SMS_PROVIDER_KEY'>) {
+  const demo = env.ENVIRONMENT !== 'production';
+  return {
+    registration_email_available: demo || Boolean(env.RESEND_API_KEY?.trim()),
+    registration_sms_available: demo || Boolean(env.SMS_PROVIDER_URL?.trim() && env.SMS_PROVIDER_KEY?.trim()),
+  };
+}
+
 /** Envia o código. Sem provedor configurado (pendência), o código só é devolvido fora de produção. */
 export async function sendOtp(env: Env, phone: string, code: string): Promise<{ delivered: boolean; devCode?: string }> {
   if (env.SMS_PROVIDER_URL && env.SMS_PROVIDER_KEY) {

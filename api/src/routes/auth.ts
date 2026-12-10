@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { sendEmailCode, sendOtp } from '../lib/adapters.js';
+import { registrationChannels, sendEmailCode, sendOtp } from '../lib/adapters.js';
 import { addMinutes, ApiError, bad, conflict, need, normalizePhone, nowIso, one, parseJson, run, uuid, v, type AppName, type Env, type Role, type Vars } from '../lib/core.js';
 import { hashPassword, needsRehash, passwordProblem, randomDigits, sha256, verifyPassword } from '../lib/crypto.js';
 import { auditStmt, createSession, rateLimit, requireRole } from '../lib/services.js';
@@ -29,8 +29,13 @@ auth.post('/register/start', async (c) => {
     app: v.oneOf('cliente', 'estafeta'),
   });
   const phone = normalizePhone(body.phone)!;
-  const email = (body.email ?? '').trim().toLowerCase();
-  if (!email && c.env.ENVIRONMENT === 'production' && !(c.env.SMS_PROVIDER_URL && c.env.SMS_PROVIDER_KEY)) {
+  const channels = registrationChannels(c.env);
+  if (!channels.registration_email_available && !channels.registration_sms_available) {
+    throw new ApiError(503, 'registo_indisponivel', 'O envio de códigos está temporariamente indisponível. Tenta criar a conta mais tarde.');
+  }
+  // O endereço só pode ser associado à conta quando foi confirmado por e-mail.
+  const email = channels.registration_email_available ? (body.email ?? '').trim().toLowerCase() : '';
+  if (!email && !channels.registration_sms_available) {
     throw bad('email_necessario', 'Indica um e-mail para confirmar e recuperar a conta enquanto o SMS está indisponível.');
   }
   await rateLimit(c.env.DB, `otp:${phone}`, 5, 60);

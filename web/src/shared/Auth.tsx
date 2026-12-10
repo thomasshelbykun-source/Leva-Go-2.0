@@ -231,9 +231,12 @@ export function Register() {
   const nav = useNavigate();
   const [params] = useSearchParams();
   const document = params.get('documento');
-  const emailRequired = useConfig()?.registration_sms_available === false;
+  const cfg = useConfig();
+  const emailAvailable = cfg?.registration_email_available !== false;
+  const emailRequired = cfg?.registration_sms_available === false;
+  const unavailable = emailRequired && !emailAvailable;
   const [f, setF] = useState({ name: '', phone: '', email: '', password: '', consent_terms: false, consent_privacy: false });
-  const [ver, setVer] = useState<{ verification_id: string; dev_code?: string } | null>(null);
+  const [ver, setVer] = useState<{ verification_id: string; channel: string; dev_code?: string } | null>(null);
   const [code, setCode] = useState('');
   const a = useAction();
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -247,7 +250,7 @@ export function Register() {
   if (document === 'termos' || document === 'privacidade') return <Legal kind={document} onBack={() => nav(-1)} />;
   if (ver) {
     return (
-      <AuthPage variant="navy" title={f.email.trim() ? "Confirmar e-mail" : "Confirmar telemóvel"} sub={f.email.trim() ? `Enviámos um código para ${f.email}. Vê também a pasta de spam.` : `Enviámos um código por SMS para ${f.phone}.`}>
+      <AuthPage variant="navy" title={ver.channel === 'email' ? "Confirmar e-mail" : "Confirmar telemóvel"} sub={ver.channel === 'email' ? `Enviámos um código para ${f.email}. Vê também a pasta de spam.` : `Enviámos um código por SMS para ${f.phone}.`}>
         <form
           className="au-form"
           onSubmit={async (e) => {
@@ -278,15 +281,19 @@ export function Register() {
       title={courier ? 'Criar conta de estafeta' : 'Criar conta'}
       sub={courier ? 'Regista-te e começa a fazer entregas com a LevaGo.' : 'Regista-te e começa a enviar ou receber encomendas com a LevaGo.'}
     >
-      <form
+      {unavailable ? <div className="au-form">
+        <Notice tone="warn">O envio de códigos está temporariamente indisponível. Volta a tentar mais tarde.</Notice>
+        <button className="au-forgot au-linkbtn" type="button" onClick={() => window.location.reload()}>Verificar disponibilidade</button>
+        <Link to={`${s.base}/entrar`}>Já tenho conta · Entrar</Link>
+      </div> : <form
         className="au-form"
         onSubmit={async (e) => {
           e.preventDefault();
           const r = await a.run(() =>
-            s.api.post<{ token?: string; verification_id?: string; dev_code?: string }>('/auth/register/start', { ...f, legal_version: legalVersion, email: f.email.trim() || undefined, app: s.app }),
+            s.api.post<{ token?: string; verification_id?: string; channel?: string; dev_code?: string }>('/auth/register/start', { ...f, legal_version: legalVersion, email: emailAvailable && f.email.trim() || undefined, app: s.app }),
           );
           if (r?.token) await done(r.token);
-          else if (r?.verification_id) setVer({ verification_id: r.verification_id, dev_code: r.dev_code });
+          else if (r?.verification_id) setVer({ verification_id: r.verification_id, channel: r.channel ?? (f.email.trim() ? 'email' : 'sms'), dev_code: r.dev_code });
         }}
       >
         <IconField icon="user" label="Nome completo" required error={fieldErr('name')}>
@@ -295,9 +302,9 @@ export function Register() {
         <IconField icon="phone" label="Telemóvel" required hint="Vodacom, Tmcel ou Movitel (8X XXX XXXX)" hintIcon="info" error={fieldErr('phone')}>
           <PhoneInput value={f.phone} onChange={(v) => setF({ ...f, phone: v })} />
         </IconField>
-        <IconField icon="mail" label={emailRequired ? "E-mail" : "E-mail (opcional)"} required={emailRequired} hint={emailRequired ? "Enviamos o código de confirmação para este e-mail." : "Se deixares o e-mail vazio, enviamos o código por SMS."} error={fieldErr('email')}>
+        {emailAvailable && <IconField icon="mail" label={emailRequired ? "E-mail" : "E-mail (opcional)"} required={emailRequired} hint={emailRequired ? "Enviamos o código de confirmação para este e-mail." : "Se deixares o e-mail vazio, enviamos o código por SMS."} error={fieldErr('email')}>
           <input type="email" required={emailRequired} autoComplete="email" value={f.email} onChange={set('email')} placeholder="Ex.: eduardo@gmail.com" />
-        </IconField>
+        </IconField>}
         <IconField icon="lock" label="Palavra-passe" required hint="Mínimo de 8 caracteres, com letras e números." hintIcon="shieldCheck" error={fieldErr('password')}>
           <PasswordInput autoComplete="new-password" value={f.password} onChange={(v) => setF({ ...f, password: v })} placeholder="Cria uma palavra-passe" />
         </IconField>
@@ -315,7 +322,7 @@ export function Register() {
           Já tens conta? <Link to={`${s.base}/entrar`}>Entrar</Link>
         </p>
         <AreaSwitch page="registo" />
-      </form>
+      </form>}
     </AuthPage>
   );
 }

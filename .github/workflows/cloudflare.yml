@@ -78,10 +78,11 @@ jobs:
           SMS_PROVIDER_URL: ${{ secrets.SMS_PROVIDER_URL }}
           SMS_PROVIDER_KEY: ${{ secrets.SMS_PROVIDER_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           # Só envia os segredos que existem no GitHub; os outros ficam como estão na Cloudflare.
-          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","CRON_SECRET","PAYSUITE_API_TOKEN","PAYSUITE_WEBHOOK_SECRET","PAYSUITE_VAULT_KEY","SMS_PROVIDER_URL","SMS_PROVIDER_KEY"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
+          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","EMAIL_FROM","CRON_SECRET","PAYSUITE_API_TOKEN","PAYSUITE_WEBHOOK_SECRET","PAYSUITE_VAULT_KEY","SMS_PROVIDER_URL","SMS_PROVIDER_KEY"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
           set -eo pipefail
           npx wrangler deploy --secrets-file "$RUNNER_TEMP/secrets.json" | tee "$RUNNER_TEMP/api.log"
           rm -f "$RUNNER_TEMP/secrets.json"
@@ -102,11 +103,12 @@ jobs:
           SMS_PROVIDER_URL: ${{ secrets.SMS_PROVIDER_URL }}
           SMS_PROVIDER_KEY: ${{ secrets.SMS_PROVIDER_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           set -eo pipefail
           npx wrangler pages project create levago --production-branch main 2>/dev/null || true
-          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","CRON_SECRET","PAYSUITE_API_TOKEN","PAYSUITE_WEBHOOK_SECRET","PAYSUITE_VAULT_KEY","SMS_PROVIDER_URL","SMS_PROVIDER_KEY"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
+          node -e 'const s={};for(const k of ["DATABASE_URL","RESEND_API_KEY","EMAIL_FROM","CRON_SECRET","PAYSUITE_API_TOKEN","PAYSUITE_WEBHOOK_SECRET","PAYSUITE_VAULT_KEY","SMS_PROVIDER_URL","SMS_PROVIDER_KEY"])if(process.env[k])s[k]=process.env[k];require("fs").writeFileSync(process.env.RUNNER_TEMP+"/secrets.json",JSON.stringify(s))'
           npx wrangler pages secret bulk "$RUNNER_TEMP/secrets.json" --project-name levago
           rm -f "$RUNNER_TEMP/secrets.json"
           npx wrangler pages deploy --branch main --commit-dirty=true | tee "$RUNNER_TEMP/site.log"

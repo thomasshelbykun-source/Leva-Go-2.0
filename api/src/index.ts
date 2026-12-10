@@ -11,7 +11,7 @@ import courier from './routes/courier.js';
 import customer from './routes/customer.js';
 import payments, { refreshPendingPaySuite } from './routes/payments.js';
 import { paysuiteReady } from './lib/paysuite-config.js';
-import { manualMethods, PAY_DEFAULTS } from './lib/adapters.js';
+import { manualMethods, PAY_DEFAULTS, registrationChannels } from './lib/adapters.js';
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -141,7 +141,7 @@ app.get('/v1/config', async (c) => {
     hours,
     open_now: now.ok,
     zones: zones.map((z) => ({ ...z, polygon: parseJson(z.polygon, []) })),
-    registration_sms_available: c.env.ENVIRONMENT !== 'production' || Boolean(c.env.SMS_PROVIDER_URL && c.env.SMS_PROVIDER_KEY),
+    ...registrationChannels(c.env),
     payment_methods: {
       // M-Pesa e e-Mola manuais: só aparecem quando o Admin os liga e indica o número que recebe.
       ...manualMethods(pay),
