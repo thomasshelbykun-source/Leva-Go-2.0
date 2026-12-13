@@ -45,7 +45,7 @@ export async function testarFuncoes(ctx) {
   ok((await priceWithPoint({lat: -25, lon: 32})).data.error === 'fora_cobertura', 'a morada de um novo bairro respeita a cobertura');
   ok((await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Longe', lat: 10, lon: 36.89, reason: R } })).status === 400, 'coordenadas fora de Moçambique são rejeitadas');
   ok((await api('PUT', `/admin/bairros/${nb.data.id}`, { token: adminToken, body: { name: 'Coalane', lat: -17.87, lon: 36.89, active: true, reason: R } })).status === 409, 'renomear para nome existente é rejeitado');
-  ok((await api('PUT', `/admin/bairros/${nb.data.id}`, { token: adminToken, body: { name: 'Bairro de Teste', lat: -17.871, lon: 36.891, active: false, reason: R } })).status === 200, 'admin desactiva o bairro');
+  ok((await api('PUT', `/admin/bairros/${nb.data.id}`, { token: adminToken, body: { name: 'Bairro de Teste', active: false } })).status === 200, 'admin desactiva o bairro');
   ok(!(await api('GET', '/bairros', { token: cli.token })).data.some((b) => b.id === nb.data.id), 'bairro inactivo deixa de aparecer ao cliente');
   ok((await api('POST', '/quotes', { token: cli.token, body: { pickup: { bairro_id: nb.data.id }, dropoff: { bairro_id: 'bairro-coalane' }, weight_kg: 1, service_type: 'normal' } })).status === 400, 'bairro inactivo não aceita cotação');
   ok((await api('PUT', '/admin/bairros/nao-existe', { token: adminToken, body: { name: 'Xpto', lat: -17.87, lon: 36.89, active: true, reason: R } })).status === 404, 'editar bairro inexistente dá 404');
@@ -99,8 +99,8 @@ export async function testarFuncoes(ctx) {
   ok((await api('POST', `/subscriptions/${sub.data.id}/cancel`, { token: sc.token })).status === 404, 'só se cancela subscrição activa');
   const pcActive = (await api('GET', '/plans', { token: pc.token })).data.active;
   ok(pcActive && (await api('POST', `/subscriptions/${pcActive.id}/cancel`, { token: pc.token })).status === 200, 'cliente desliga a renovação do plano activo');
-  ok((await api('POST', `/admin/subscriptions/${sub.data.id}/cancel`, { token: adminToken, body: { reason: R, immediate: true } })).status === 200, 'admin cancela subscrição (auditado)');
-  ok((await api('POST', '/admin/subscriptions/nao-existe/cancel', { token: adminToken, body: { reason: R, immediate: true } })).status === 404, 'cancelar subscrição inexistente dá 404');
+  ok((await api('POST', `/admin/subscriptions/${sub.data.id}/cancel`, { token: adminToken, body: { immediate: true } })).status === 200, 'admin cancela subscrição (auditado)');
+  ok((await api('POST', '/admin/subscriptions/nao-existe/cancel', { token: adminToken, body: { immediate: true } })).status === 404, 'cancelar subscrição inexistente dá 404');
 
   console.log('Notificações');
   const nt = await api('GET', '/notifications', { token: cli.token });
@@ -202,10 +202,10 @@ export async function testarFuncoes(ctx) {
   const elig = await api('GET', `/admin/orders/${dor.data.id}/eligible-couriers`, { token: adminToken });
   ok(elig.status === 200 && Array.isArray(elig.data), 'admin vê estafetas elegíveis');
   ok((await api('GET', '/admin/orders/nao-existe', { token: adminToken })).status === 404, 'pedido inexistente dá 404 no painel');
-  const asg = await api('POST', `/admin/orders/${dor.data.id}/assign`, { token: adminToken, body: { courier_id: winner.user.id, reason: R } });
+  const asg = await api('POST', `/admin/orders/${dor.data.id}/assign`, { token: adminToken, body: { courier_id: winner.user.id } });
   ok(asg.status === 200, 'admin atribui o pedido ao estafeta');
-  ok((await api('POST', `/courier/orders/${dor.data.id}/decline`, { token: winner.token, body: { reason: 'x' } })).status === 400, 'recusa sem motivo é rejeitada');
-  ok((await api('POST', `/courier/orders/${dor.data.id}/decline`, { token: winner.token, body: { reason: 'Pneu furado' } })).status === 200, 'estafeta recusa o pedido');
+  ok((await api('POST', `/courier/orders/${dor.data.id}/decline`, { token: winner.token, body: { reason: 123 } })).status === 400, 'motivo inválido é rejeitado quando fornecido');
+  ok((await api('POST', `/courier/orders/${dor.data.id}/decline`, { token: winner.token })).status === 200, 'estafeta recusa o pedido sem motivo');
   const after = await api('GET', `/admin/orders/${dor.data.id}`, { token: adminToken });
   ok(after.status === 200 && JSON.stringify(after.data).includes('PENDENTE_ATRIBUICAO'), 'pedido recusado volta à fila');
   ok((await api('POST', `/courier/orders/${dor.data.id}/decline`, { token: winner.token, body: { reason: 'Outra vez' } })).status === 404, 'não recusa pedido que já não é seu');
@@ -245,10 +245,10 @@ export async function testarFuncoes(ctx) {
   ok(pd.status === 200 && Array.isArray(pd.data.transactions), 'admin abre o detalhe do pagamento');
   ok((await api('GET', '/admin/payments/nao-existe', { token: adminToken })).status === 404, 'pagamento inexistente dá 404');
   ok((await api('POST', `/admin/payments/${paid.id}/refunds`, { token: adminToken, body: { amount_cents: paid.amount_cents + 1, reason: R } })).status === 400, 'reembolso acima do pago é rejeitado');
-  const rf = await api('POST', `/admin/payments/${paid.id}/refunds`, { token: adminToken, body: { amount_cents: 100, reason: R } });
+  const rf = await api('POST', `/admin/payments/${paid.id}/refunds`, { token: adminToken, body: { amount_cents: 100 } });
   ok(rf.status < 300 && rf.data.id, 'admin pede reembolso parcial');
-  ok((await api('POST', `/admin/refunds/${rf.data.id}/decide`, { token: adminToken, body: { decision: 'approved', reason: R } })).status === 403, 'quem pede o reembolso não o aprova');
-  ok((await api('POST', `/admin/refunds/${rf.data.id}/decide`, { token: admin2Token, body: { decision: 'approved', reason: R } })).status === 200, 'outro admin aprova o reembolso');
+  ok((await api('POST', `/admin/refunds/${rf.data.id}/decide`, { token: adminToken, body: { decision: 'approved' } })).status === 403, 'quem pede o reembolso não o aprova');
+  ok((await api('POST', `/admin/refunds/${rf.data.id}/decide`, { token: admin2Token, body: { decision: 'approved' } })).status === 200, 'outro admin aprova o reembolso');
   ok((await api('POST', `/admin/refunds/${rf.data.id}/decide`, { token: admin2Token, body: { decision: 'rejected', reason: R } })).status === 409, 'reembolso decidido não se decide de novo');
 
   console.log('Admin: preços');

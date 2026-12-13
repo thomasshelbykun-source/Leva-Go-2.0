@@ -174,7 +174,7 @@ async function main() {
     ok((await api('POST', '/courier/availability', { token: c1.token, body: { online: true } })).status === 403, 'candidato pendente não fica online');
     for (const c of [c1, c2]) {
       const reviewApp = () => api('POST', `/admin/applications/${c.app.application_id}/review`, { token: adminToken, body: { decision: 'approved', reason: 'Documentos verificados' } });
-      const reviewVehicle = () => api('POST', `/admin/vehicles/${c.app.vehicle_id}/review`, { token: adminToken, body: { status: 'approved', reason: 'Vistoria feita' } });
+      const reviewVehicle = () => api('POST', `/admin/vehicles/${c.app.vehicle_id}/review`, { token: adminToken, body: { status: 'approved' } });
       const required = ['bi', 'foto', 'carta_conducao', 'livrete'];
       ok((await reviewVehicle()).status === 409, 'veículo sem documentos aprovados fica pendente');
       for (const kind of required) {
@@ -204,8 +204,10 @@ async function main() {
       const doc = await api('POST', '/courier/documents', { token: bike.token, form });
       await api('POST', `/admin/documents/${doc.data.id}/review`, { token: adminToken, body: { status: 'approved', reason: 'Conferido no teste' } });
     }
-    ok((await api('POST', `/admin/vehicles/${applyBike.data.vehicle_id}/review`, { token: adminToken, body: { status: 'approved', reason: 'Vistoria feita' } })).status === 200, 'bicicleta aprovada com BI e fotografia');
-    await api('POST', `/admin/applications/${applyBike.data.application_id}/review`, { token: adminToken, body: { decision: 'rejected', reason: 'Nova candidatura necessária' } });
+    ok((await api('POST', `/admin/vehicles/${applyBike.data.vehicle_id}/review`, { token: adminToken, body: { status: 'approved' } })).status === 200, 'bicicleta aprovada com BI e fotografia');
+    ok((await api('POST', `/admin/applications/${applyBike.data.application_id}/review`, { token: adminToken, body: { decision: 'rejected' } })).status === 200, 'candidatura recusada sem motivo');
+    const rejection = (await adminSql(dbUrl, 'SELECT body FROM notifications WHERE event_id = $1', [`courier_app:${applyBike.data.application_id}:rejected`])).rows[0];
+    ok(rejection?.body && !/undefined|null|motivo/i.test(rejection.body), 'notificação de recusa sem justificação');
     const retry = await api('POST', '/courier/apply', { token: bike.token, body: { link_type: 'independente', vehicle_kind: 'motorizada', plate: 'TESTE-2', ownership: 'particular', capacity_kg: 10, consent: true } });
     ok((await api('GET', '/courier/me', { token: bike.token })).data.application.vehicle_id === retry.data.vehicle_id, 'nova candidatura indica o seu próprio veículo');
     ok((await api('POST', `/admin/applications/${retry.data.application_id}/review`, { token: adminToken, body: { decision: 'approved', reason: 'Tentar usar a bicicleta anterior' } })).status === 409, 'a bicicleta aprovada anteriormente não libera a candidatura da motorizada');
@@ -275,7 +277,7 @@ async function main() {
     const pays = await api('GET', '/admin/payments', { token: adminToken });
     const refund = pays.data.refunds.find((r) => r.intent_id === pi2.data.id);
     ok(!!refund && refund.status === 'requested', 'cancelamento pago gera pedido de reembolso');
-    ok((await api('POST', `/admin/refunds/${refund.id}/decide`, { token: admin2Token, body: { decision: 'approved', reason: 'Política' } })).status === 200, 'outro admin aprova o reembolso');
+    ok((await api('POST', `/admin/refunds/${refund.id}/decide`, { token: admin2Token, body: { decision: 'approved' } })).status === 200, 'outro admin aprova o reembolso');
     const cancelled = await api('GET', `/orders/${o2.data.id}`, { token: cli.token });
     ok(cancelled.data.payment_status === 'refunded', 'pedido fica reembolsado');
 
@@ -322,7 +324,7 @@ async function main() {
     ok((await api('POST', `/payments/intents/${mpi.data.id}/manual-reference`, { token: cli.token, body: { txn_ref: 'ABC12XYZ9' } })).status === 200, 'cliente indica o código da transacção');
     ok((await api('GET', `/orders/${mo.data.id}`, { token: cli.token })).data.status === 'AGUARDA_PAGAMENTO', 'código indicado pelo cliente não confirma o pagamento');
     ok((await api('POST', `/admin/payments/${mpi.data.id}/manual-review`, { token: admin2Token, body: { decision: 'confirmar', reason: 'Vi no extracto' } })).status === 403, 'admin sem papel financeiro não confirma pagamentos');
-    ok((await api('POST', `/admin/payments/${mpi.data.id}/manual-review`, { token: adminToken, body: { decision: 'confirmar', reason: 'Valor visto no extracto M-Pesa' } })).status === 200, 'super-admin confirma o pagamento');
+    ok((await api('POST', `/admin/payments/${mpi.data.id}/manual-review`, { token: adminToken, body: { decision: 'confirmar' } })).status === 200, 'super-admin confirma o pagamento sem justificação');
     ok((await api('GET', `/orders/${mo.data.id}`, { token: cli.token })).data.status === 'PENDENTE_ATRIBUICAO', 'pedido avança depois da confirmação');
     ok((await api('POST', `/admin/payments/${mpi.data.id}/manual-review`, { token: adminToken, body: { decision: 'confirmar', reason: 'de novo' } })).status === 409, 'confirmação não se repete');
     const mq2 = await api('POST', '/quotes', { token: cli.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'normal' } });
@@ -330,7 +332,7 @@ async function main() {
     const mpi2 = await api('POST', '/payments/intents', { token: cli.token, body: { order_id: mo2.data.id, provider: 'mpesa', msisdn: '842000001' }, idem: 'pag-mpesa-2' });
     ok((await api('POST', `/payments/intents/${mpi2.data.id}/manual-reference`, { token: cli.token, body: { txn_ref: 'abc12xyz9' } })).status === 409, 'o mesmo código de transacção não paga dois pedidos');
     await api('POST', `/payments/intents/${mpi2.data.id}/manual-reference`, { token: cli.token, body: { txn_ref: 'FAKE00001' } });
-    ok((await api('POST', `/admin/payments/${mpi2.data.id}/manual-review`, { token: adminToken, body: { decision: 'rejeitar', reason: 'Valor não entrou na conta' } })).data.status === 'failed', 'pagamento rejeitado quando o valor não entrou');
+    ok((await api('POST', `/admin/payments/${mpi2.data.id}/manual-review`, { token: adminToken, body: { decision: 'rejeitar' } })).data.status === 'failed', 'pagamento rejeitado sem justificação');
 
     console.log('Protecção da encomenda e cadeia de custódia');
     const sq = await api('POST', '/quotes', { token: cli.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'normal' } });
@@ -368,15 +370,16 @@ async function main() {
     const evRes = await fetch(`${BASE}/admin/security/evidence/${evd.id}`, { headers: { authorization: `Bearer ${adminToken}` } });
     ok(evRes.status === 200 && evRes.headers.get('x-content-sha256') === evd.sha256, 'admin vê a prova com checksum');
     ok((await fetch(`${BASE}/admin/security/evidence/${evd.id}`, { headers: { authorization: `Bearer ${cli.token}` } })).status === 403, 'cliente não descarrega provas privadas');
+    ok((await api('POST', `/admin/security/incidents/${inc1.data.id}/action`, { token: adminToken, body: { action: 'pedir_esclarecimento' } })).status === 400, 'pedido de esclarecimento continua a exigir uma mensagem');
     ok((await api('POST', `/admin/security/incidents/${inc1.data.id}/action`, { token: adminToken, body: { action: 'pedir_esclarecimento', body: 'Envie foto da caixa aberta, por favor.' } })).data.status === 'aguarda_provas', 'admin pede esclarecimentos');
     ok((await api('POST', `/incidents/${inc1.data.id}/reply`, { token: cli.token, body: { body: 'Já enviei a foto.' } })).status === 201, 'cliente responde');
-    ok((await api('POST', `/admin/security/incidents/${inc1.data.id}/action`, { token: adminToken, body: { action: 'resolver', body: 'Lacre trocado durante o transporte. Devolução ao remetente.' } })).data.status === 'resolvida', 'admin regista decisão fundamentada');
+    ok((await api('POST', `/admin/security/incidents/${inc1.data.id}/action`, { token: adminToken, body: { action: 'resolver' } })).data.status === 'resolvida', 'admin resolve a ocorrência sem texto');
     const mine = await api('GET', `/incidents/${inc1.data.id}`, { token: cli.token });
     ok(mine.data.status === 'resolvida' && mine.data.notes.some((n) => n.kind === 'decisao'), 'cliente vê a decisão');
     const risks = await api('GET', '/admin/security/risk-signals', { token: adminToken });
     const codes = risks.data.map((x) => x.rule_code);
     ok(['RECOLHA_SUSPENSA', 'LACRE_DIVERGENTE', 'OTP_FALHADO', 'CODIGO_PAGAMENTO_REPETIDO'].every((c) => codes.includes(c)), 'LevaGo Safe regista sinais para revisão humana');
-    ok((await api('POST', `/admin/security/risk-signals/${risks.data[0].id}/review`, { token: adminToken, body: { status: 'descartado', note: 'Explicado pelo estafeta' } })).status === 200, 'admin revê o sinal com nota');
+    ok((await api('POST', `/admin/security/risk-signals/${risks.data[0].id}/review`, { token: adminToken, body: { status: 'descartado' } })).status === 200, 'admin descarta o sinal sem nota');
     const audit = await api('GET', `/admin/security/audit?entity=evidence`, { token: adminToken });
     ok(audit.data.items.some((x) => x.action === 'evidence.view'), 'acesso à prova fica na auditoria');
     ok((await api('GET', '/admin/security/summary', { token: adminToken })).data.by_category.length > 0, 'indicadores de segurança');

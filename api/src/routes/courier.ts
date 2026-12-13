@@ -254,12 +254,13 @@ r.post('/orders/:id/accept', async (c) => {
 
 r.post('/orders/:id/decline', async (c) => {
   const u = requireRole(c, 'courier');
-  const b = need<{ reason: string }>(await c.req.json(), { reason: v.str(3, 300) });
+  const payload = await c.req.text();
+  const b = need<{ reason?: string }>(payload ? JSON.parse(payload) : {}, { reason: v.optStr(300) });
   const o = await one<OrderRow>(c.env.DB, "SELECT * FROM orders WHERE id = ? AND assigned_courier_id = ? AND status = 'ATRIBUIDO'", c.req.param('id'), u.id);
   if (!o) throw notFound();
   const ok = await transition(c.env.DB, o, 'PENDENTE_ATRIBUICAO', { id: u.id, role: 'courier' }, {
     requireCourier: u.id,
-    note: `Recusado: ${b.reason}`,
+    note: b.reason ? `Recusado: ${b.reason}` : 'Recusado pelo estafeta',
     set: { assigned_courier_id: null },
     extra: [c.env.DB.prepare("UPDATE assignments SET status = 'declined', reason = ?, responded_at = ? WHERE order_id = ? AND courier_id = ? AND status = 'offered'").bind(b.reason, nowIso(), o.id, u.id)],
   });

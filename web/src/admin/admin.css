@@ -97,6 +97,7 @@
   .admin-shell .page-head { min-height: 36px; }
 }
 @media (max-width: 650px) {
+  .admin-shell .bairro-actions { flex-direction: column; align-items: stretch; }
   .commission-grid { grid-template-columns: minmax(0,1fr); }
   .dispatch-board > .row-between { align-items: flex-start; flex-wrap: wrap; }
   .dispatch-board .table-cards td { grid-template-columns: 76px minmax(0,1fr); }

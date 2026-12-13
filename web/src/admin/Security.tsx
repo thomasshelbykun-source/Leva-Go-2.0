@@ -75,7 +75,7 @@ export function SecurityCenter() {
       )}
       {tab === 'sinais' && (
         <div className="stack">
-          <Notice>Os sinais servem só para triagem. Não provam culpa. Reveja cada um e escreva a conclusão.</Notice>
+          <Notice>Reveja os factos antes de confirmar ou descartar cada sinal.</Notice>
           <div className="filters">
             <select value={riskStatus} onChange={(e) => setRiskStatus(e.target.value)}>
               <option value="pendente">Por rever</option>
@@ -99,9 +99,12 @@ export function SecurityCenter() {
                         <button
                           key={st}
                           className={`link ${st === 'confirmado' ? 'danger' : ''}`}
+                          disabled={a.busy}
                           onClick={async () => {
-                            const note = window.prompt(st === 'confirmado' ? 'Porque confirma este sinal?' : 'Porque descarta este sinal?');
-                            if (note && note.trim().length >= 3 && (await a.run(() => api.post(`/admin/security/risk-signals/${r.id}/review`, { status: st, note: note.trim() })))) risks.reload();
+                            if (await a.run(() => api.post(`/admin/security/risk-signals/${r.id}/review`, { status: st }))) {
+                              risks.reload();
+                              summary.reload();
+                            }
                           }}
                         >
                           {st === 'confirmado' ? 'Confirmar' : 'Descartar'}
@@ -166,6 +169,7 @@ export function IncidentDossier() {
   const q = useLoad(() => api.get<any>(`/admin/security/incidents/${id}`), [id]);
   const [action, setAction] = useState('nota_interna');
   const [body, setBody] = useState('');
+  const needsMessage = action === 'nota_interna' || action === 'pedir_esclarecimento';
   const [priority, setPriority] = useState('alta');
   const a = useAction();
   return (
@@ -239,7 +243,7 @@ export function IncidentDossier() {
               <Card className="stack">
                 <h3>Acção</h3>
                 <Field label="O que quer fazer?">
-                  <select value={action} onChange={(e) => setAction(e.target.value)}>
+                  <select value={action} onChange={(e) => { setAction(e.target.value); setBody(''); }}>
                     {ACTIONS.filter(([k]) => (i.status === 'resolvida' ? ['reabrir', 'nota_interna'].includes(k) : k !== 'reabrir')).map(([k, l]) => (
                       <option key={k} value={k}>
                         {l}
@@ -258,17 +262,19 @@ export function IncidentDossier() {
                     </select>
                   </Field>
                 )}
-                <Field label={action === 'pedir_esclarecimento' || action === 'resolver' ? 'Texto para o cliente' : 'Motivo ou nota (fica na auditoria)'}>
-                  <textarea rows={3} maxLength={2000} value={body} onChange={(e) => setBody(e.target.value)} />
-                </Field>
-                {action === 'resolver' && <Notice tone="warn">A decisão vai para o cliente. Escreva os factos que viu nas provas.</Notice>}
+                {needsMessage && (
+                  <Field label={action === 'nota_interna' ? 'Nota interna' : 'Mensagem para o cliente'}>
+                    <textarea rows={3} maxLength={2000} value={body} onChange={e => setBody(e.target.value)} />
+                  </Field>
+                )}
                 <ErrorBox error={a.error} />
                 <Button
                   busy={a.busy}
-                  disabled={body.trim().length < 3}
+                  disabled={needsMessage && body.trim().length < 3}
                   onClick={async () => {
-                    if (await a.run(() => api.post(`/admin/security/incidents/${i.id}/action`, { action, body: body.trim(), ...(action === 'prioridade' ? { priority } : {}) }))) {
+                    if (await a.run(() => api.post(`/admin/security/incidents/${i.id}/action`, { action, body: needsMessage ? body.trim() : undefined, ...(action === 'prioridade' ? { priority } : {}) }))) {
                       setBody('');
+                      setAction('nota_interna');
                       q.reload();
                     }
                   }}
