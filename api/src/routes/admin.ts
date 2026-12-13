@@ -16,7 +16,8 @@ function admin(c: Ctx): AuthUser {
   return u;
 }
 const who = (u: AuthUser) => ({ id: u.id, role: actorRole(u) });
-const reasonRule = { reason: v.str(3, 500) };
+// Aplicações anteriores podem enviar uma nota junto com a decisão.
+const reasonRule = { reason: v.optStr(500) };
 
 const csv = (rows: Record<string, unknown>[]) => {
   if (!rows.length) return '';
@@ -136,7 +137,7 @@ r.get('/customers/:id', async (c) => {
 
 r.post('/customers/:id/status', async (c) => {
   const u = admin(c);
-  const b = need<{ status: 'active' | 'suspended'; reason: string }>(await c.req.json(), { status: v.oneOf('active', 'suspended'), ...reasonRule });
+  const b = need<{ status: 'active' | 'suspended'; reason?: string }>(await c.req.json(), { status: v.oneOf('active', 'suspended'), ...reasonRule });
   if (c.req.param('id') === u.id) throw forbidden('Não pode alterar o estado da própria conta.');
   const before = await one<{ status: string }>(c.env.DB, 'SELECT status FROM users WHERE id = ?', c.req.param('id'));
   if (!before) throw notFound();
@@ -197,7 +198,7 @@ r.get('/documents/:id/file', async (c) => {
 
 r.post('/documents/:id/review', async (c) => {
   const u = admin(c);
-  const b = need<{ status: 'approved' | 'rejected'; reason: string }>(await c.req.json(), { status: v.oneOf('approved', 'rejected'), ...reasonRule });
+  const b = need<{ status: 'approved' | 'rejected'; reason?: string }>(await c.req.json(), { status: v.oneOf('approved', 'rejected'), ...reasonRule });
   const doc = await one<{ courier_id: string }>(c.env.DB, 'SELECT courier_id FROM courier_documents WHERE id = ?', c.req.param('id'));
   if (!doc) throw notFound();
   if (doc.courier_id === u.id) throw forbidden('Não pode rever os seus próprios documentos.');
@@ -211,7 +212,7 @@ r.post('/documents/:id/review', async (c) => {
 /** Aprovação humana da candidatura. Quem se candidata não se pode aprovar a si próprio. */
 r.post('/applications/:id/review', async (c) => {
   const u = admin(c);
-  const b = need<{ decision: 'approved' | 'rejected'; reason: string; zone_id?: string }>(await c.req.json(), { decision: v.oneOf('approved', 'rejected'), ...reasonRule, zone_id: v.optStr(64) });
+  const b = need<{ decision: 'approved' | 'rejected'; reason?: string; zone_id?: string }>(await c.req.json(), { decision: v.oneOf('approved', 'rejected'), ...reasonRule, zone_id: v.optStr(64) });
   const app = await one<{ id: string; user_id: string; status: string; link_type: string }>(c.env.DB, 'SELECT * FROM courier_applications WHERE id = ?', c.req.param('id'));
   if (!app) throw notFound();
   if (app.user_id === u.id) throw forbidden('Não pode rever a sua própria candidatura.');
@@ -228,7 +229,7 @@ r.post('/applications/:id/review', async (c) => {
       notifyStmt(c.env.DB, app.user_id, `courier_app:${app.id}:approved`, 'conta', 'Candidatura aprovada', 'Bem-vindo à LevaGo! Confirme que o veículo está aprovado e fique online.'),
     );
   } else {
-    stmts.push(notifyStmt(c.env.DB, app.user_id, `courier_app:${app.id}:rejected`, 'conta', 'Candidatura não aprovada', `Motivo: ${b.reason}`));
+    stmts.push(notifyStmt(c.env.DB, app.user_id, `courier_app:${app.id}:rejected`, 'conta', 'Candidatura não aprovada', 'Pode apresentar uma nova candidatura na área de estafeta.'));
   }
   await c.env.DB.batch(stmts);
   return c.json({ ok: true });
@@ -236,21 +237,22 @@ r.post('/applications/:id/review', async (c) => {
 
 r.post('/vehicles/:id/review', async (c) => {
   const u = admin(c);
-  const b = need<{ status: 'approved' | 'rejected'; reason: string; capacity_kg?: number }>(await c.req.json(), { status: v.oneOf('approved', 'rejected'), ...reasonRule, capacity_kg: (x) => (x === undefined || (typeof x === 'number' && x > 0 && x <= 15) ? null : 'Capacidade entre 0 e 15 kg.') });
+  const b = need<{ status: 'approved' | 'rejected'; reason?: string; capacity_kg?: number }>(await c.req.json(), { status: v.oneOf('approved', 'rejected'), ...reasonRule, capacity_kg: (x) => (x === undefined || (typeof x === 'number' && x > 0 && x <= 15) ? null : 'Capacidade entre 0 e 15 kg.') });
   const veh = await one<{ courier_id: string; capacity_kg: number }>(c.env.DB, 'SELECT * FROM vehicles WHERE id = ?', c.req.param('id'));
   if (!veh) throw notFound();
   if (veh.courier_id === u.id) throw forbidden('Não pode aprovar o seu próprio veículo.');
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE vehicles SET status = ?, review_note = ?, capacity_kg = ?, updated_at = ? WHERE id = ?').bind(b.status, b.reason, b.capacity_kg ?? veh.capacity_kg, nowIso(), c.req.param('id')),
     auditStmt(c.env.DB, who(u), `vehicle.${b.status}`, 'vehicle', c.req.param('id'), b.reason, veh, b),
-    notifyStmt(c.env.DB, veh.courier_id, `vehicle:${c.req.param('id')}:${b.status}:${Date.now()}`, 'conta', b.status === 'approved' ? 'Veículo aprovado' : 'Veículo rejeitado', b.reason),
+    notifyStmt(c.env.DB, veh.courier_id, `vehicle:${c.req.param('id')}:${b.status}:${Date.now()}`, 'conta', b.status === 'approved' ? 'Veículo aprovado' : 'Veículo rejeitado',
+      'Consulte o estado do veículo na área de estafeta.'),
   ]);
   return c.json({ ok: true });
 });
 
 r.post('/couriers/:userId/status', async (c) => {
   const u = admin(c);
-  const b = need<{ status: 'active' | 'suspended'; reason: string; zone_id?: string }>(await c.req.json(), { status: v.oneOf('active', 'suspended'), ...reasonRule, zone_id: v.optStr(64) });
+  const b = need<{ status: 'active' | 'suspended'; reason?: string; zone_id?: string }>(await c.req.json(), { status: v.oneOf('active', 'suspended'), ...reasonRule, zone_id: v.optStr(64) });
   const id = c.req.param('userId');
   if (id === u.id) throw forbidden();
   const prof = await one<{ status: string }>(c.env.DB, 'SELECT status FROM courier_profiles WHERE user_id = ?', id);
@@ -265,13 +267,13 @@ r.post('/couriers/:userId/status', async (c) => {
 
 r.post('/disputes/:id/resolve', async (c) => {
   const u = admin(c);
-  const b = need<{ adjustment_cents: number; reason: string }>(await c.req.json(), { adjustment_cents: v.int(-1e7, 1e7), ...reasonRule });
+  const b = need<{ adjustment_cents: number; reason?: string }>(await c.req.json(), { adjustment_cents: v.int(-1e7, 1e7), ...reasonRule });
   const d = await one<{ id: string; courier_id: string; ledger_id: string; status: string }>(c.env.DB, 'SELECT * FROM earning_disputes WHERE id = ?', c.req.param('id'));
   if (!d || d.status !== 'open') throw notFound();
   const stmts = [
     c.env.DB.prepare("UPDATE earning_disputes SET status = 'resolved' WHERE id = ?").bind(d.id),
     auditStmt(c.env.DB, who(u), 'earning_dispute.resolve', 'earning_dispute', d.id, b.reason, null, { adjustment_cents: b.adjustment_cents }),
-    notifyStmt(c.env.DB, d.courier_id, `dispute:${d.id}`, 'ganhos', 'Contestação resolvida', b.reason),
+    notifyStmt(c.env.DB, d.courier_id, `dispute:${d.id}`, 'ganhos', 'Contestação resolvida', 'Consulte os movimentos em Ganhos.'),
   ];
   if (b.adjustment_cents) stmts.push(c.env.DB.prepare("INSERT INTO earnings_ledger (id, courier_id, order_id, kind, amount_cents, note) VALUES (?,?,NULL,'ajuste',?,?)").bind(uuid(), d.courier_id, b.adjustment_cents, b.reason));
   await c.env.DB.batch(stmts);
@@ -374,7 +376,7 @@ r.get('/orders/:id/eligible-couriers', async (c) => {
 
 r.post('/orders/:id/assign', async (c) => {
   const u = admin(c);
-  const b = need<{ courier_id: string; reason: string }>(await c.req.json(), { courier_id: v.str(10, 64), ...reasonRule });
+  const b = need<{ courier_id: string; reason?: string }>(await c.req.json(), { courier_id: v.str(10, 64), ...reasonRule });
   const o = await one<OrderRow>(c.env.DB, 'SELECT * FROM orders WHERE id = ?', c.req.param('id'));
   if (!o) throw notFound();
   const veh = await one<{ status: string; capacity_kg: number }>(
@@ -394,7 +396,7 @@ r.post('/orders/:id/assign', async (c) => {
     const back = await transition(c.env.DB, o, 'PENDENTE_ATRIBUICAO', { id: u.id, role: 'admin' }, {
       requireCourier: o.assigned_courier_id,
       set: { assigned_courier_id: null },
-      note: `Reatribuição: ${b.reason}`,
+      note: b.reason ? `Reatribuição: ${b.reason}` : 'Reatribuição',
       extra: [c.env.DB.prepare("UPDATE assignments SET status = 'revoked', reason = ?, responded_at = ? WHERE order_id = ? AND status IN ('offered','accepted')").bind(b.reason, now, o.id)],
     });
     if (!back) throw conflict('estado_mudou', 'O pedido mudou entretanto. Actualize.');
@@ -407,7 +409,7 @@ r.post('/orders/:id/assign', async (c) => {
 
 r.post('/orders/:id/status', async (c) => {
   const u = admin(c);
-  const b = need<{ to: OrderStatus; reason: string }>(await c.req.json(), { to: v.oneOf('CANCELADO', 'EM_TRANSPORTE', 'DEVOLUCAO_PENDENTE', 'DEVOLVIDO', 'FALHA_ENTREGA', 'PENDENTE_ATRIBUICAO', 'ACEITE'), ...reasonRule });
+  const b = need<{ to: OrderStatus; reason?: string }>(await c.req.json(), { to: v.oneOf('CANCELADO', 'EM_TRANSPORTE', 'DEVOLUCAO_PENDENTE', 'DEVOLVIDO', 'FALHA_ENTREGA', 'PENDENTE_ATRIBUICAO', 'ACEITE'), ...reasonRule });
   const o = await one<OrderRow>(c.env.DB, 'SELECT * FROM orders WHERE id = ?', c.req.param('id'));
   if (!o) throw notFound();
   const extra: Stmt[] = [auditStmt(c.env.DB, who(u), `order.status.${b.to}`, 'order', o.id, b.reason, { status: o.status }, { status: b.to })];
@@ -415,7 +417,7 @@ r.post('/orders/:id/status', async (c) => {
   if (b.to === 'CANCELADO') {
     set.cancel_reason = b.reason;
     if (o.payment_status === 'succeeded') {
-      extra.push(c.env.DB.prepare("INSERT INTO refunds (id, intent_id, amount_cents, reason, requested_by) SELECT ?, id, amount_cents - refund_reserved_cents, ?, ? FROM payment_intents WHERE order_id = ? AND status = 'succeeded' AND amount_cents > refund_reserved_cents LIMIT 1").bind(uuid(), `Cancelamento pelo Admin: ${b.reason}`, u.id, o.id));
+      extra.push(c.env.DB.prepare("INSERT INTO refunds (id, intent_id, amount_cents, reason, requested_by) SELECT ?, id, amount_cents - refund_reserved_cents, ?, ? FROM payment_intents WHERE order_id = ? AND status = 'succeeded' AND amount_cents > refund_reserved_cents LIMIT 1").bind(uuid(), b.reason ? `Cancelamento pelo Admin: ${b.reason}` : 'Cancelamento pelo Admin', u.id, o.id));
     }
     extra.push(
       c.env.DB.prepare('UPDATE subscription_entitlements SET deliveries_used = deliveries_used - 1 WHERE id = (SELECT entitlement_id FROM entitlement_usages WHERE order_id = ?) AND deliveries_used > 0').bind(o.id),
@@ -426,7 +428,7 @@ r.post('/orders/:id/status', async (c) => {
     set.assigned_courier_id = null;
     extra.push(c.env.DB.prepare("UPDATE assignments SET status = 'revoked', reason = ?, responded_at = ? WHERE order_id = ? AND status IN ('offered','accepted')").bind(b.reason, nowIso(), o.id));
   }
-  // Decisão sobre recolha suspensa: fica na cadeia de custódia como excepção autorizada, com motivo.
+  // Decisão sobre recolha suspensa: fica na cadeia de custódia como excepção autorizada.
   if (o.status === 'RECOLHA_BLOQUEADA') {
     extra.push(custodyStmt(c.env.DB, { orderId: o.id, type: 'excepcao_autorizada', from: 'remetente', to: 'remetente', actorId: u.id, method: 'autorizacao_admin', metadata: { decisao: b.to, motivo: b.reason } }));
   }
@@ -437,12 +439,12 @@ r.post('/orders/:id/status', async (c) => {
 
 /**
  * Pagamento manual (M-Pesa / e-Mola): o super-administrador confirma depois de ver o valor no extracto da conta.
- * Nunca confirmar só com captura de ecrã ou SMS reencaminhado. Fica na auditoria com o motivo.
+ * Nunca confirmar só com captura de ecrã ou SMS reencaminhado. A decisão fica na auditoria.
  */
 r.post('/payments/:id/manual-review', async (c) => {
   const u = admin(c);
   if (!u.roles.includes('super_admin')) throw forbidden('Só o super-administrador confirma pagamentos.');
-  const b = need<{ decision: 'confirmar' | 'rejeitar'; reason: string }>(await c.req.json(), { decision: v.oneOf('confirmar', 'rejeitar'), ...reasonRule });
+  const b = need<{ decision: 'confirmar' | 'rejeitar'; reason?: string }>(await c.req.json(), { decision: v.oneOf('confirmar', 'rejeitar'), ...reasonRule });
   const pi = await one<{ id: string; provider: string; status: string; amount_cents: number; manual_txn_ref: string | null }>(
     c.env.DB, 'SELECT id, provider, status, amount_cents, manual_txn_ref FROM payment_intents WHERE id = ?', c.req.param('id'),
   );
@@ -519,7 +521,7 @@ r.put('/plans/:id', async (c) => {
 
 r.post('/plans/:id/status', async (c) => {
   const u = admin(c);
-  const b = need<{ status: 'published' | 'archived'; reason: string }>(await c.req.json(), { status: v.oneOf('published', 'archived'), ...reasonRule });
+  const b = need<{ status: 'published' | 'archived'; reason?: string }>(await c.req.json(), { status: v.oneOf('published', 'archived'), ...reasonRule });
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE subscription_plans SET status = ?, updated_at = ? WHERE id = ?').bind(b.status, nowIso(), c.req.param('id')),
     auditStmt(c.env.DB, who(u), `plan.${b.status}`, 'subscription_plan', c.req.param('id'), b.reason),
@@ -529,7 +531,7 @@ r.post('/plans/:id/status', async (c) => {
 
 r.post('/subscriptions/:id/cancel', async (c) => {
   const u = admin(c);
-  const b = need<{ reason: string; immediate: boolean }>(await c.req.json(), { ...reasonRule, immediate: v.bool() });
+  const b = need<{ reason?: string; immediate: boolean }>(await c.req.json(), { ...reasonRule, immediate: v.bool() });
   const s = await one<{ customer_id: string }>(c.env.DB, 'SELECT customer_id FROM subscriptions WHERE id = ?', c.req.param('id'));
   if (!s) throw notFound();
   await c.env.DB.batch([
@@ -537,7 +539,8 @@ r.post('/subscriptions/:id/cancel', async (c) => {
       ? c.env.DB.prepare("UPDATE subscriptions SET status = 'cancelled', auto_renew = 0, cancelled_at = ? WHERE id = ?").bind(nowIso(), c.req.param('id'))
       : c.env.DB.prepare('UPDATE subscriptions SET auto_renew = 0, cancelled_at = ? WHERE id = ?').bind(nowIso(), c.req.param('id')),
     auditStmt(c.env.DB, who(u), 'subscription.cancel', 'subscription', c.req.param('id'), b.reason, null, { immediate: b.immediate }),
-    notifyStmt(c.env.DB, s.customer_id, `sub:${c.req.param('id')}:cancel`, 'subscricao', 'Subscrição cancelada', b.reason),
+    notifyStmt(c.env.DB, s.customer_id, `sub:${c.req.param('id')}:cancel`, 'subscricao', 'Subscrição cancelada',
+      b.immediate ? 'O seu plano foi cancelado.' : 'O seu plano termina no fim do período actual.'),
   ]);
   return c.json({ ok: true });
 });
@@ -572,14 +575,14 @@ r.get('/payments/:id', async (c) => {
 
 r.post('/payments/:id/refunds', async (c) => {
   const u = admin(c);
-  const b = need<{ amount_cents: number; reason: string }>(await c.req.json(), { amount_cents: v.int(1, 1e9), ...reasonRule });
+  const b = need<{ amount_cents: number; reason?: string }>(await c.req.json(), { amount_cents: v.int(1, 1e9), ...reasonRule });
   const pi = await one<{ amount_cents: number; status: string }>(c.env.DB, 'SELECT amount_cents, status FROM payment_intents WHERE id = ?', c.req.param('id'));
   if (!pi || pi.status !== 'succeeded') throw conflict('nao_reembolsavel', 'Só pagamentos confirmados podem ser reembolsados.');
   const already = await one<{ s: number }>(c.env.DB, "SELECT COALESCE(SUM(amount_cents),0) AS s FROM refunds WHERE intent_id = ? AND status IN ('requested','approved','done')", c.req.param('id'));
   if ((already?.s ?? 0) + b.amount_cents > pi.amount_cents) throw bad('valor', 'O reembolso excede o valor pago.');
   const id = uuid();
   await c.env.DB.batch([
-    c.env.DB.prepare('INSERT INTO refunds (id, intent_id, amount_cents, reason, requested_by) VALUES (?,?,?,?,?)').bind(id, c.req.param('id'), b.amount_cents, b.reason, u.id),
+    c.env.DB.prepare('INSERT INTO refunds (id, intent_id, amount_cents, reason, requested_by) VALUES (?,?,?,?,?)').bind(id, c.req.param('id'), b.amount_cents, b.reason || 'Reembolso solicitado pela administração', u.id),
     auditStmt(c.env.DB, who(u), 'refund.request', 'refund', id, b.reason),
   ]);
   return c.json({ id }, 201);
@@ -588,7 +591,7 @@ r.post('/payments/:id/refunds', async (c) => {
 /** Dupla validação: quem pediu o reembolso não o pode aprovar. */
 r.post('/refunds/:id/decide', async (c) => {
   const u = admin(c);
-  const b = need<{ decision: 'approved' | 'rejected'; reason: string }>(await c.req.json(), { decision: v.oneOf('approved', 'rejected'), ...reasonRule });
+  const b = need<{ decision: 'approved' | 'rejected'; reason?: string }>(await c.req.json(), { decision: v.oneOf('approved', 'rejected'), ...reasonRule });
   const rf = await one<{ id: string; intent_id: string; requested_by: string; status: string; amount_cents: number }>(c.env.DB, 'SELECT * FROM refunds WHERE id = ?', c.req.param('id'));
   if (!rf) throw notFound();
   if (rf.status !== 'requested') throw conflict('ja_decidido', 'Este reembolso já foi decidido.');
@@ -608,7 +611,7 @@ r.post('/refunds/:id/decide', async (c) => {
 
 r.post('/refunds/:id/settle', async (c) => {
   const u = admin(c);
-  const b = need<{ reference: string; reason: string }>(await c.req.json(), {reference: v.str(4,100), ...reasonRule});
+  const b = need<{ reference: string; reason?: string }>(await c.req.json(), {reference: v.str(4,100), ...reasonRule});
   const rf = await one<{ id: string; intent_id: string; amount_cents: number; customer_id: string; order_id: string | null }>(
     c.env.DB, 'SELECT r.*, p.customer_id, p.order_id FROM refunds r JOIN payment_intents p ON p.id=r.intent_id WHERE r.id=?', c.req.param('id'));
   if (!rf) throw notFound();
@@ -679,7 +682,7 @@ r.post('/pricing/simulate', async (c) => {
 /** Publicar exige confirmação explícita de que os valores estão aprovados (pendência 14.1). */
 r.post('/pricing/:id/publish', async (c) => {
   const u = admin(c);
-  const b = need<{ approved_confirmation: boolean; reason: string }>(await c.req.json(), { approved_confirmation: (x) => (x === true ? null : 'Confirme que os valores foram aprovados pela direcção.'), ...reasonRule });
+  const b = need<{ approved_confirmation: boolean; reason?: string }>(await c.req.json(), { approved_confirmation: (x) => (x === true ? null : 'Confirme que os valores foram aprovados pela direcção.'), ...reasonRule });
   const pv = await one<{ id: string; status: string; created_by: string }>(c.env.DB, 'SELECT * FROM pricing_versions WHERE id = ?', c.req.param('id'));
   if (!pv) throw notFound();
   if (pv.status !== 'draft') throw conflict('nao_rascunho', 'Só rascunhos podem ser publicados.');
@@ -703,7 +706,7 @@ const polygonCheck = (x: unknown) =>
 
 r.post('/zones', async (c) => {
   const u = admin(c);
-  const b = need<{ city: string; name: string; kind: 'coverage' | 'restricted'; polygon: LonLat[]; reason: string }>(await c.req.json(), {
+  const b = need<{ city: string; name: string; kind: 'coverage' | 'restricted'; polygon: LonLat[]; reason?: string }>(await c.req.json(), {
     city: v.str(2, 60), name: v.str(2, 60), kind: v.oneOf('coverage', 'restricted'), polygon: polygonCheck, ...reasonRule,
   });
   const id = uuid();
@@ -716,7 +719,7 @@ r.post('/zones', async (c) => {
 
 r.put('/zones/:id', async (c) => {
   const u = admin(c);
-  const b = need<{ name: string; kind: 'coverage' | 'restricted'; polygon: LonLat[]; active: boolean; reason: string }>(await c.req.json(), {
+  const b = need<{ name: string; kind: 'coverage' | 'restricted'; polygon: LonLat[]; active: boolean; reason?: string }>(await c.req.json(), {
     name: v.str(2, 60), kind: v.oneOf('coverage', 'restricted'), polygon: polygonCheck, active: v.bool(), ...reasonRule,
   });
   const before = await one(c.env.DB, 'SELECT * FROM service_zones WHERE id = ?', c.req.param('id'));
@@ -747,7 +750,7 @@ function validateBairroPoint(b: { lat?: number; lon?: number }) {
 
 r.post('/bairros', async (c) => {
   const u = admin(c);
-  const b = need<{ name: string; lat?: number; lon?: number; city?: string; reason?: string }>(await c.req.json(), { ...bairroRules, city: v.optStr(60), reason: v.optStr(500) });
+  const b = need<{ name: string; lat?: number; lon?: number; city?: string; reason?: string }>(await c.req.json(), { ...bairroRules, city: v.optStr(60), ...reasonRule });
   validateBairroPoint(b);
   const city = b.city?.trim() || 'Quelimane';
   if (await one(c.env.DB, 'SELECT 1 FROM bairros WHERE city = ? AND lower(name) = lower(?)', city, b.name)) throw conflict('bairro_existe', 'Já existe um bairro com este nome.');
@@ -761,7 +764,7 @@ r.post('/bairros', async (c) => {
 
 r.put('/bairros/:id', async (c) => {
   const u = admin(c);
-  const b = need<{ name: string; lat?: number; lon?: number; active: boolean; reason: string }>(await c.req.json(), { ...bairroRules, active: v.bool(), ...reasonRule });
+  const b = need<{ name: string; lat?: number; lon?: number; active: boolean; reason?: string }>(await c.req.json(), { ...bairroRules, active: v.bool(), ...reasonRule });
   validateBairroPoint(b);
   const before = await one<{ city: string }>(c.env.DB, 'SELECT * FROM bairros WHERE id = ?', c.req.param('id'));
   if (!before) throw notFound();
@@ -936,7 +939,7 @@ r.get('/commission', async (c) => {
 
 r.put('/commission', async (c) => {
   const u = admin(c);
-  const b = need<{ platform_bps: number; version: number; reason: string }>(await c.req.json(), {
+  const b = need<{ platform_bps: number; version: number; reason?: string }>(await c.req.json(), {
     platform_bps: v.int(0, 10000), version: v.int(1, 2147483647), ...reasonRule,
   });
   const before = await one<{ platform_bps: number }>(c.env.DB,
@@ -960,7 +963,7 @@ r.put('/settings/:key', async (c) => {
   const u = admin(c);
   const key = c.req.param('key');
   if (!EDITABLE_SETTINGS.includes(key)) throw notFound();
-  const b = need<{ value: Record<string, unknown>; reason: string }>(await c.req.json(), { value: (x) => (x && typeof x === 'object' && !Array.isArray(x) ? null : 'Valor inválido.'), ...reasonRule });
+  const b = need<{ value: Record<string, unknown>; reason?: string }>(await c.req.json(), { value: (x) => (x && typeof x === 'object' && !Array.isArray(x) ? null : 'Valor inválido.'), ...reasonRule });
   if (key === 'plans' && b.value.express_supplement_cents !== undefined && v.int(0, 100000000)(b.value.express_supplement_cents)) throw bad('suplemento', 'Indique um suplemento válido em centavos.');
   if (key === 'custody') {
     const rules = { pickup_code_required: v.bool(), seal_required: v.bool(), declaration_version: v.str(1, 100),
@@ -989,7 +992,7 @@ r.put('/settings/:key', async (c) => {
 
 r.put('/hours', async (c) => {
   const u = admin(c);
-  const b = need<{ hours: { weekday: number; opens_at: string; closes_at: string }[]; reason: string }>(await c.req.json(), {
+  const b = need<{ hours: { weekday: number; opens_at: string; closes_at: string }[]; reason?: string }>(await c.req.json(), {
     hours: (x) => (Array.isArray(x) && x.every((h) => Number.isInteger(h.weekday) && h.weekday >= 0 && h.weekday <= 6 && /^\d{2}:\d{2}$/.test(h.opens_at) && /^\d{2}:\d{2}$/.test(h.closes_at) && h.opens_at < h.closes_at) ? null : 'Horário inválido.'),
     ...reasonRule,
   });
@@ -1006,7 +1009,7 @@ r.put('/hours', async (c) => {
 r.post('/admins', async (c) => {
   const u = admin(c);
   if (!u.roles.includes('super_admin')) throw forbidden('Só o super-administrador gere administradores.');
-  const b = need<{ phone: string; role: 'admin' | 'super_admin'; grant: boolean; reason: string }>(await c.req.json(), { phone: v.phone(), role: v.oneOf('admin', 'super_admin'), grant: v.bool(), ...reasonRule });
+  const b = need<{ phone: string; role: 'admin' | 'super_admin'; grant: boolean; reason?: string }>(await c.req.json(), { phone: v.phone(), role: v.oneOf('admin', 'super_admin'), grant: v.bool(), ...reasonRule });
   const target = await one<{ id: string }>(c.env.DB, 'SELECT id FROM users WHERE phone = ?', normalizePhone(b.phone));
   if (!target) throw notFound('Esta pessoa ainda não tem conta. Peça-lhe para se registar na app Cliente.');
   if (target.id === u.id) throw forbidden('Não pode alterar os seus próprios privilégios.');

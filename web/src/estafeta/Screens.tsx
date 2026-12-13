@@ -28,7 +28,7 @@ export function Apply() {
             <Documents me={m} reload={me.reload} />
           ) : (
             <Card className="stack">
-              {m.application?.status === 'rejected' && <Notice tone="bad">A candidatura anterior não foi aprovada: {m.application.review_note}</Notice>}
+              {m.application?.status === 'rejected' && <Notice tone="bad">A candidatura anterior não foi aprovada. {m.application.review_note}</Notice>}
               <Field label="Vínculo">
                 <select value={f.link_type} onChange={(e) => setF({ ...f, link_type: e.target.value })}>
                   <option value="independente">Estafeta independente</option>
@@ -172,7 +172,7 @@ export function CourierHome() {
           <h2>Olá, {String(m.name).split(' ')[0]}!</h2>
           {!m.application && <p>Para fazer entregas, complete a candidatura e envie os documentos.</p>}
           {m.application?.status === 'pending' && <p>A sua candidatura está em análise.</p>}
-          {m.application?.status === 'rejected' && <Notice tone="bad">Candidatura não aprovada: {m.application.review_note}</Notice>}
+          {m.application?.status === 'rejected' && <Notice tone="bad">Candidatura não aprovada. {m.application.review_note}</Notice>}
           {m.profile?.status === 'suspended' && <Notice tone="bad">A sua conta de estafeta está suspensa. Contacte o apoio.</Notice>}
           <ButtonLink to="/estafeta/candidatura">{m.application ? 'Ver candidatura e documentos' : 'Começar candidatura'}</ButtonLink>
         </Card>
@@ -598,12 +598,11 @@ export function Task() {
               {dialog === 'decline' && (
                 <Confirm
                   title="Recusar pedido?"
-                  reasonLabel="Motivo"
                   confirmLabel="Recusar"
                   danger
                   onClose={() => setDialog(null)}
-                  onConfirm={async (reason) => {
-                    await api.post(`/courier/orders/${o.id}/decline`, { reason });
+                  onConfirm={async () => {
+                    await api.post(`/courier/orders/${o.id}/decline`, {});
                     nav('/estafeta');
                     return true;
                   }}

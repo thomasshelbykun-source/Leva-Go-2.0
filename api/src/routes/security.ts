@@ -153,17 +153,29 @@ r.get('/evidence/:id', async (c) => {
 });
 
 /**
- * Acções sobre a ocorrência. Mudanças de estado e decisões exigem texto (motivo) e ficam na auditoria.
+ * Acções sobre a ocorrência. As decisões ficam na auditoria mesmo quando não há mensagem.
  * Nunca apagam provas, notas ou eventos: só acrescentam.
  */
 r.post('/incidents/:id/action', async (c) => {
   const u = admin(c);
-  const b = need<{ action: string; body: string; assign_to_me?: boolean; priority?: string }>(await c.req.json(), {
+  const b = need<{ action: string; body?: string; assign_to_me?: boolean; priority?: string }>(await c.req.json(), {
     action: v.oneOf('nota_interna', 'pedir_esclarecimento', 'em_analise', 'escalar', 'resolver', 'reabrir', 'atribuir', 'prioridade'),
-    body: v.str(3, 2000),
+    body: v.optStr(2000),
     assign_to_me: v.optBool(),
     priority: (x) => (x === undefined || ['baixa', 'normal', 'alta', 'urgente'].includes(String(x)) ? null : 'Prioridade inválida.'),
   });
+  const messageRequired = b.action === 'nota_interna' || b.action === 'pedir_esclarecimento';
+  if (messageRequired && !b.body) throw bad('mensagem', 'Escreva a mensagem.');
+  if (b.body && b.body.length < 3) throw bad('mensagem', 'Escreva pelo menos 3 caracteres.');
+  const updates: Record<string, string> = {
+    em_analise: 'Ocorrência em análise.',
+    escalar: 'Ocorrência escalada.',
+    resolver: 'A ocorrência foi resolvida.',
+    reabrir: 'Ocorrência reaberta.',
+    atribuir: 'O administrador assumiu a ocorrência.',
+    prioridade: `Prioridade alterada para ${b.priority}.`,
+  };
+  const message = b.body || updates[b.action]!;
   const i = await one<{ id: string; status: string; protocol: string; reporter_id: string | null; reporter_role: string; order_id: string; priority: string }>(
     c.env.DB, 'SELECT id, status, protocol, reporter_id, reporter_role, order_id, priority FROM incidents WHERE id = ?', c.req.param('id'),
   );
@@ -181,7 +193,7 @@ r.post('/incidents/:id/action', async (c) => {
   const set: string[] = ['updated_at = ?'];
   const params: unknown[] = [now];
   if (to) (set.push('status = ?'), params.push(to));
-  if (b.action === 'resolver') (set.push('resolution = ?', 'closed_at = ?'), params.push(b.body.trim(), now));
+  if (b.action === 'resolver') (set.push('resolution = ?', 'closed_at = ?'), params.push(message, now));
   if (b.action === 'reabrir') set.push('closed_at = NULL');
   if (b.action === 'atribuir' || b.assign_to_me) (set.push('assigned_to = ?'), params.push(u.id));
   if (b.action === 'prioridade') {
@@ -191,15 +203,15 @@ r.post('/incidents/:id/action', async (c) => {
   }
   const stmts = [
     c.env.DB.prepare(`UPDATE incidents SET ${set.join(', ')} WHERE id = ? AND status = ?`).bind(...params, i.id, i.status),
-    c.env.DB.prepare('INSERT INTO incident_notes (id, incident_id, author_id, author_role, kind, body, internal) VALUES (?,?,?,?,?,?,?)').bind(uuid(), i.id, u.id, actorRole(u), kind, b.body.trim(), internal),
-    auditStmt(c.env.DB, who(u), `incident.${b.action}`, 'incident', i.id, b.body.trim(), { status: i.status, priority: i.priority }, { status: to ?? i.status, priority: b.priority ?? i.priority }),
+    c.env.DB.prepare('INSERT INTO incident_notes (id, incident_id, author_id, author_role, kind, body, internal) VALUES (?,?,?,?,?,?,?)').bind(uuid(), i.id, u.id, actorRole(u), kind, message, internal),
+    auditStmt(c.env.DB, who(u), `incident.${b.action}`, 'incident', i.id, b.body, { status: i.status, priority: i.priority }, { status: to ?? i.status, priority: b.priority ?? i.priority }),
   ];
   // O cliente que reclamou é avisado quando lhe pedem esclarecimentos ou quando há decisão.
   if (i.reporter_id && i.reporter_role === 'customer' && ['pedir_esclarecimento', 'resolver'].includes(b.action)) {
     stmts.push(
       notifyStmt(
         c.env.DB, i.reporter_id, `incident:${i.id}:${b.action}:${now}`, 'ocorrencia',
-        b.action === 'resolver' ? `Reclamação ${i.protocol}: decisão` : `Reclamação ${i.protocol}: precisamos de mais informação`, b.body.trim(), i.order_id,
+        b.action === 'resolver' ? `Reclamação ${i.protocol}: decisão` : `Reclamação ${i.protocol}: precisamos de mais informação`, message, i.order_id,
       ),
     );
   }
@@ -225,14 +237,15 @@ r.get('/risk-signals', async (c) => {
 
 r.post('/risk-signals/:id/review', async (c) => {
   const u = admin(c);
-  const b = need<{ status: 'confirmado' | 'descartado'; note: string }>(await c.req.json(), { status: v.oneOf('confirmado', 'descartado'), note: v.str(3, 500) });
+  const b = need<{ status: 'confirmado' | 'descartado'; note?: string }>(await c.req.json(), { status: v.oneOf('confirmado', 'descartado'), note: v.optStr(500) });
   const s = await one<{ id: string; review_status: string }>(c.env.DB, 'SELECT id, review_status FROM risk_signals WHERE id = ?', c.req.param('id'));
   if (!s) throw notFound();
   if (s.review_status !== 'pendente') throw conflict('ja_revisto', 'Este sinal já foi revisto.');
-  await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE risk_signals SET review_status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND review_status = 'pendente'").bind(b.status, b.note.trim(), u.id, nowIso(), s.id),
-    auditStmt(c.env.DB, who(u), `risk.${b.status}`, 'risk_signal', s.id, b.note.trim()),
-  ]);
+  const reviewed = await guardedBatch(c.env.DB,
+    c.env.DB.prepare("UPDATE risk_signals SET review_status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND review_status = 'pendente'").bind(b.status, b.note, u.id, nowIso(), s.id),
+    [auditStmt(c.env.DB, who(u), `risk.${b.status}`, 'risk_signal', s.id, b.note)],
+  );
+  if (!reviewed) throw conflict('ja_revisto', 'Este sinal já foi revisto.');
   return c.json({ ok: true });
 });
 

@@ -50,9 +50,9 @@ function CommissionForm({ current, onSaved }: { current: CommissionSetting; onSa
       </Field>
       <Button disabled={!valid || bps === current.platform_bps} onClick={() => setConfirm(true)}>Guardar comissão</Button>
       {confirm && <Confirm title="Alterar a comissão da LevaGo?" text={`A comissão passa a ${percent(bps)}% nas novas encomendas.`}
-        reasonLabel="Motivo da alteração" onClose={() => setConfirm(false)}
-        onConfirm={async reason => {
-          const saved = await api.put<CommissionSetting>('/admin/commission', { platform_bps: bps, version: current.version, reason });
+        onClose={() => setConfirm(false)}
+        onConfirm={async () => {
+          const saved = await api.put<CommissionSetting>('/admin/commission', { platform_bps: bps, version: current.version });
           onSaved(saved);
           return true;
         }} />}

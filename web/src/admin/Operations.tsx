@@ -58,9 +58,9 @@ function AssignOrder({ order, onClose, onAssigned }: { order: { id: string; code
   const { api } = useSession();
   const eligible = useLoad(() => api.get<EligibleCourier[]>(`/admin/orders/${order.id}/eligible-couriers`), [order.id]);
   const [courier, setCourier] = useState('');
-  return <Confirm title={`Atribuir encomenda ${order.code}`} reasonLabel="Motivo da atribuição" confirmLabel="Confirmar atribuição"
-    disabled={!courier} onClose={onClose} onConfirm={async reason => {
-      await api.post(`/admin/orders/${order.id}/assign`, { courier_id: courier, reason });
+  return <Confirm title={`Atribuir encomenda ${order.code}`} confirmLabel={eligible.data?.length ? 'Confirmar atribuição' : null}
+    disabled={!courier} onClose={onClose} onConfirm={async () => {
+      await api.post(`/admin/orders/${order.id}/assign`, { courier_id: courier });
       await onAssigned();
       return true;
     }}>
@@ -185,11 +185,10 @@ export function CustomerDetail() {
               <Confirm
                 title={c.status === 'active' ? 'Suspender conta?' : 'Reactivar conta?'}
                 text={c.status === 'active' ? 'A pessoa deixa de conseguir entrar e as sessões abertas terminam.' : undefined}
-                reasonLabel="Motivo (fica na auditoria)"
                 danger={c.status === 'active'}
                 onClose={() => setDlg(false)}
-                onConfirm={async (reason) => {
-                  await api.post(`/admin/customers/${id}/status`, { status: c.status === 'active' ? 'suspended' : 'active', reason });
+                onConfirm={async () => {
+                  await api.post(`/admin/customers/${id}/status`, { status: c.status === 'active' ? 'suspended' : 'active' });
                   await q.reload();
                   return true;
                 }}
@@ -324,13 +323,12 @@ export function CourierDetail() {
               {dlg && (
                 <Confirm
                   title={dlg.title}
-                  reasonLabel={dlg.path === '/admin/payouts' ? 'Referência do pagamento (M-Pesa, banco…)' : 'Motivo (fica na auditoria)'}
+                  reasonLabel={dlg.path === '/admin/payouts' ? 'Referência do pagamento (M-Pesa, banco…)' : undefined}
                   danger={dlg.danger}
                   onClose={() => setDlg(null)}
-                  onConfirm={async (reason) => {
+                  onConfirm={async (reference) => {
                     const body: Record<string, unknown> = { ...dlg.body };
-                    if (dlg.path === '/admin/payouts') body.reference = reason;
-                    else body.reason = reason;
+                    if (dlg.path === '/admin/payouts') body.reference = reference;
                     if (dlg.extra === 'capacity') body.capacity_kg = Number(num.replace(',', '.'));
                     if (dlg.extra === 'adjust') body.adjustment_cents = Math.round(Number(num.replace(',', '.')) * 100);
                     await api.post(dlg.path, body);
@@ -477,7 +475,7 @@ export function AdminOrderDetail() {
               {!['ENTREGUE', 'CANCELADO', 'DEVOLVIDO'].includes(o.status) && (
                 <Card className="stack">
                   <h3>Alterar estado</h3>
-                  <p className="small">Use só em excepções. Fica registado com o motivo. Estados finais não se alteram.</p>
+                  <p className="small">Use só em excepções. A alteração fica registada na auditoria.</p>
                   <div className="chips">
                     {OVERRIDES.filter(([to]) => to !== 'ACEITE' || o.status === 'RECOLHA_BLOQUEADA').map(([to, label]) => (
                       <button key={to} className="chip" onClick={() => setDlg({ title: label, path: `/admin/orders/${id}/status`, body: { to }, danger: to === 'CANCELADO' })}>
@@ -505,11 +503,10 @@ export function AdminOrderDetail() {
             {dlg && (
               <Confirm
                 title={dlg.title}
-                reasonLabel="Motivo (fica na auditoria)"
                 danger={dlg.danger}
                 onClose={() => setDlg(null)}
-                onConfirm={async (reason) => {
-                  await api.post(dlg.path, { ...dlg.body, reason });
+                onConfirm={async () => {
+                  await api.post(dlg.path, dlg.body);
                   await q.reload();
                   return true;
                 }}

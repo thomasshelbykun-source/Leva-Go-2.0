@@ -96,7 +96,7 @@ export function Subscriptions() {
         )}
       </Loaded>
       {dlg && (
-        <Confirm title={dlg.title} reasonLabel="Motivo (fica na auditoria)" danger={dlg.danger} onClose={() => setDlg(null)} onConfirm={async (reason) => { await api.post(dlg.path, { ...dlg.body, reason }); await q.reload(); return true; }} />
+        <Confirm title={dlg.title} danger={dlg.danger} onClose={() => setDlg(null)} onConfirm={async () => { await api.post(dlg.path, dlg.body); await q.reload(); return true; }} />
       )}
     </Page>
   );
@@ -187,11 +187,11 @@ export function Payments() {
         <Confirm
           title={dlg.title}
           text={dlg.text}
-          reasonLabel="Motivo (fica na auditoria)"
+          disabled={dlg.reference && reference.trim().length < 4}
           danger={dlg.danger}
           onClose={() => setDlg(null)}
-          onConfirm={async (reason) => {
-            await api.post(dlg.path, { ...dlg.body, reason, ...(dlg.reference ? {reference:reference.trim()} : {}), ...(dlg.amount ? { amount_cents: toCents(amount) } : {}) });
+          onConfirm={async () => {
+            await api.post(dlg.path, { ...dlg.body, ...(dlg.reference ? {reference:reference.trim()} : {}), ...(dlg.amount ? { amount_cents: toCents(amount) } : {}) });
             await q.reload();
             return true;
           }}
@@ -286,10 +286,9 @@ export function Pricing() {
         <Confirm
           title={`Publicar v${publish.version}?`}
           text="A versão publicada passa a valer para novas cotações. Encomendas já feitas mantêm o preço original."
-          reasonLabel="Motivo (fica na auditoria)"
           onClose={() => setPublish(null)}
-          onConfirm={async (reason) => {
-            await api.post(`/admin/pricing/${publish.id}/publish`, { approved_confirmation: approved, reason });
+          onConfirm={async () => {
+            await api.post(`/admin/pricing/${publish.id}/publish`, { approved_confirmation: approved });
             await q.reload();
             return true;
           }}
@@ -308,7 +307,6 @@ export function Zones() {
   const [edit, setEdit] = useState<{ id?: string; name: string; kind: 'coverage' | 'restricted'; active: boolean; polygon: [number, number][] } | null>(null);
   const [test, setTest] = useState<{ from?: { lat: number; lon: number }; to?: { lat: number; lon: number }; out?: any }>({});
   const [mode, setMode] = useState<'ver' | 'desenhar' | 'testar'>('ver');
-  const [reason, setReason] = useState('');
   const a = useAction();
   const click = async (lat: number, lon: number) => {
     if (mode === 'desenhar' && edit) setEdit({ ...edit, polygon: [...edit.polygon, [lon, lat]] });
@@ -361,20 +359,18 @@ export function Zones() {
                     </select>
                   </Field>
                   {edit.id && <label className="check"><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Activa</label>}
-                  <Field label="Motivo da alteração"><input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
                   <div className="row-end">
                     <Button kind="ghost" onClick={() => setEdit({ ...edit, polygon: [] })}>Limpar pontos</Button>
                     <Button kind="ghost" onClick={() => setEdit(null)}>Cancelar</Button>
                     <Button
                       busy={a.busy}
-                      disabled={edit.polygon.length < 3 || reason.length < 3 || edit.name.length < 2}
+                      disabled={edit.polygon.length < 3 || edit.name.length < 2}
                       onClick={async () => {
                         const poly = [...edit.polygon];
                         if (JSON.stringify(poly[0]) !== JSON.stringify(poly.at(-1))) poly.push(poly[0]!);
-                        const body = { name: edit.name, kind: edit.kind, polygon: poly, reason, active: edit.active, city: 'Quelimane' };
+                        const body = { name: edit.name, kind: edit.kind, polygon: poly, active: edit.active, city: 'Quelimane' };
                         if (await a.run(() => (edit.id ? api.put(`/admin/zones/${edit.id}`, body) : api.post('/admin/zones', body)))) {
                           setEdit(null);
-                          setReason('');
                           setMode('ver');
                           q.reload();
                         }
@@ -414,34 +410,33 @@ export function Bairros() {
   const [showMap, setShowMap] = useState(false);
   const [marking, setMarking] = useState(false);
   const [pin, setPin] = useState<{ lat: number; lon: number } | null>(null);
-  const [reason, setReason] = useState('');
   const [find, setFind] = useState('');
   const [saved, setSaved] = useState('');
   const a = useAction();
   const start = (bairro?: Bairro) => {
     setEdit(bairro ? { id: bairro.id, name: bairro.name, active: !!bairro.active } : empty);
+    setShowMap(false);
     setMarking(false);
     setPin(null);
-    setReason('');
     setSaved('');
   };
   const save = async (another: boolean) => {
     if (!edit) return;
     const name = edit.name.trim();
     const result = await a.run(() => edit.id
-      ? api.put(`/admin/bairros/${edit.id}`, { name, active: edit.active, reason, ...pin })
+      ? api.put(`/admin/bairros/${edit.id}`, { name, active: edit.active, ...pin })
       : api.post('/admin/bairros', { name }));
     if (result) {
-      start();
-      if (!another) setEdit(null);
+      if (another) start();
+      else setEdit(null);
       setSaved(`«${name}» guardado.`);
       q.reload();
     }
   };
-  const valid = edit && edit.name.trim().length >= 2 && (!edit.id || reason.trim().length >= 3);
+  const valid = edit && edit.name.trim().length >= 2;
   const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   return (
-    <Page title="Bairros" wide actions={<Button onClick={() => start()}>+ Adicionar bairro</Button>}>
+    <Page title="Bairros" wide actions={!edit && <Button onClick={() => start()}>+ Adicionar bairro</Button>}>
       {saved && <Notice tone="ok">{saved}</Notice>}
       {edit && <Card><form className="stack" onSubmit={e => { e.preventDefault(); if (valid && !a.busy) void save(false); }}>
         <h3>{edit.id ? 'Editar bairro' : 'Novo bairro'}</h3>
@@ -452,16 +447,15 @@ export function Bairros() {
           <button type="button" className="link" onClick={() => setMarking(!marking)}>Marcar centro no mapa</button>
           {marking && <MapView height={240} markers={pin ? [{ ...pin, kind: 'area', title: edit.name }] : []}
             onClick={(lat, lon) => setPin({ lat, lon })} />}
-          <Field label="Motivo da alteração"><input value={reason} onChange={e => setReason(e.target.value)} /></Field>
         </>}
         <ErrorBox error={a.error} />
-        <div className="row-end wrap">
-          <Button type="button" kind="ghost" onClick={() => setEdit(null)}>Cancelar</Button>
-          {!edit.id && <Button type="button" kind="secondary" busy={a.busy} disabled={!valid} onClick={() => void save(true)}>Guardar e adicionar outro</Button>}
+        <div className="row-end wrap bairro-actions">
           <Button type="submit" busy={a.busy} disabled={!valid}>Guardar</Button>
+          {!edit.id && <Button type="button" kind="secondary" busy={a.busy} disabled={!valid} onClick={() => void save(true)}>Guardar e adicionar outro</Button>}
+          <Button type="button" kind="ghost" onClick={() => setEdit(null)}>Cancelar</Button>
         </div>
       </form></Card>}
-      <Loaded q={q}>{list => <Card className="stack">
+      {!edit && <Loaded q={q}>{list => <Card className="stack">
         <h3>{list.filter(b => b.active).length} bairros activos</h3>
         <input type="search" placeholder="Procurar bairro" aria-label="Procurar bairro" value={find} onChange={e => setFind(e.target.value)} />
         <Table head={['Bairro', 'Estado', '']} rows={list.filter(b => norm(b.name).includes(norm(find.trim()))).map(b => [
@@ -470,7 +464,7 @@ export function Bairros() {
         ])} />
         <button type="button" className="link" aria-expanded={showMap} onClick={() => setShowMap(!showMap)}>Mapa dos bairros</button>
         {showMap && <MapView height={320} markers={list.flatMap(b => b.active && b.lat != null && b.lon != null ? [{ lat: b.lat, lon: b.lon, kind: 'area' as const, title: b.name }] : [])} />}
-      </Card>}</Loaded>
+      </Card>}</Loaded>}
     </Page>
   );
 }
@@ -713,9 +707,8 @@ export function Settings() {
       {dlg && (
         <Confirm
           title={dlg === 'setting' ? 'Guardar definição' : dlg === 'hours' ? 'Guardar horário' : 'Alterar acesso de administrador'}
-          reasonLabel="Motivo (fica na auditoria)"
           onClose={() => setDlg(null)}
-          onConfirm={async (reason) => {
+          onConfirm={async () => {
             if (dlg === 'setting' && edit) {
               let value: unknown;
               try {
@@ -723,14 +716,14 @@ export function Settings() {
               } catch {
                 throw new Error('O texto não é JSON válido.');
               }
-              await api.put(`/admin/settings/${edit.key}`, { value, reason });
+              await api.put(`/admin/settings/${edit.key}`, { value });
               setEdit(null);
             }
             if (dlg === 'hours') {
-              await api.put('/admin/hours', { hours, reason });
+              await api.put('/admin/hours', { hours });
               setHours(null);
             }
-            if (dlg === 'admin') await api.post('/admin/admins', { ...admin, reason });
+            if (dlg === 'admin') await api.post('/admin/admins', admin);
             await q.reload();
             return true;
           }}
