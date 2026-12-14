@@ -11,7 +11,7 @@ import {
 } from '../lib/core.js';
 import { hashPassword, orderCode, randomDigits, sha256, verifyPassword } from '../lib/crypto.js';
 import {
-  checkRoadDistance, checkWeight, coverageFor, customerCanCancel, fitsBusinessHours, priceFor, slotsForDay, STATUS_LABELS,
+  bairroCentre, checkRoadDistance, checkWeight, coverageFor, customerCanCancel, fitsBusinessHours, priceFor, slotsForDay, STATUS_LABELS,
   type OrderStatus, type PriceBreakdown, type PricingRule,
 } from '../lib/domain.js';
 import { guardedBatch, loadHours, loadZones, notifyStmt, rateLimit, requireRole, transition, type OrderRow } from '../lib/services.js';
@@ -39,6 +39,31 @@ r.get('/places/reverse', async (c) => {
 r.get('/bairros', async (c) => {
   requireRole(c, 'customer');
   return c.json(await all(c.env.DB, 'SELECT id, name, city, (lat IS NULL) AS needs_point FROM bairros WHERE active = 1 ORDER BY lower(name)'));
+});
+
+// Só os nomes públicos dos bairros entram nesta cache. Uma pesquisa com uma morada pessoal nunca é guardada.
+const neighbourhoods = new Map<string, { until: number; places: Awaited<ReturnType<typeof searchPlaces>> }>();
+r.get('/bairros/:id/locais', async (c) => {
+  const u = requireRole(c, 'customer');
+  const term = (c.req.query('q') ?? '').trim();
+  if (term && (term.length < 3 || term.length > 120)) throw bad('pesquisa', 'Indique entre 3 e 120 caracteres.');
+  const bairro = await one<{ name: string; city: string }>(c.env.DB, 'SELECT name, city FROM bairros WHERE id = ? AND active = 1', c.req.param('id'));
+  if (!bairro) throw bad('bairro', 'Este bairro já não está disponível. Escolha outro.');
+  const query = `${term || bairro.name}, ${bairro.city}`;
+  const cached = term ? undefined : neighbourhoods.get(query);
+  let places;
+  if (cached && cached.until > Date.now()) places = cached.places;
+  else {
+    await rateLimit(c.env.DB, 'bairro:pesquisa:' + u.id, 40, 1);
+    places = await searchPlaces(c.env, query);
+    if (!term) {
+      if (neighbourhoods.size >= 256) neighbourhoods.delete(neighbourhoods.keys().next().value!);
+      neighbourhoods.set(query, { until: Date.now() + 3600000, places });
+    }
+  }
+  const zones = await loadZones(c.env.DB);
+  const options = places.filter(p => coverageFor(p.lat, p.lon, zones).ok);
+  return c.json({ options, centre: term ? null : bairroCentre(options, bairro.name, bairro.city) });
 });
 
 r.get('/addresses', async (c) => {
@@ -110,7 +135,9 @@ r.get('/slots', async (c) => {
 r.post('/quotes', async (c) => {
   const u = requireRole(c, 'customer');
   const body = (await c.req.json()) as Record<string, unknown>;
-  // Um centro cadastrado tem prioridade. Uma morada escolhida pelo cliente passa pela validação de cobertura.
+  // Dentro do mesmo bairro, usar apenas o centro para ambos daria uma viagem de zero metros.
+  const originId = (body?.pickup as { bairro_id?: unknown } | undefined)?.bairro_id;
+  const sameBairro = typeof originId === 'string' && originId === (body?.dropoff as { bairro_id?: unknown } | undefined)?.bairro_id;
   const viaBairro: Record<string, boolean> = {};
   for (const k of ['pickup', 'dropoff'] as const) {
     const p = body?.[k] as { bairro_id?: unknown; reference?: unknown; point?: { lat?: unknown; lon?: unknown; text?: unknown } } | undefined;
@@ -122,7 +149,7 @@ r.post('/quotes', async (c) => {
       const bairro = await one<{ name: string; lat: number | null; lon: number | null }>(c.env.DB, 'SELECT name, lat, lon FROM bairros WHERE id = ? AND active = 1', p.bairro_id);
       if (!bairro) throw bad('bairro', `O bairro de ${label} não está na nossa área de serviço.`);
       const ref = typeof p.reference === 'string' ? p.reference.trim() : '';
-      if (bairro.lat != null && bairro.lon != null) {
+      if (bairro.lat != null && bairro.lon != null && !(sameBairro && p.point != null)) {
         body[k] = { lat: bairro.lat, lon: bairro.lon, text: ref ? `${bairro.name}: ${ref}` : `Bairro ${bairro.name}` };
         viaBairro[k] = true;
       } else {
@@ -131,7 +158,8 @@ r.post('/quotes', async (c) => {
           throw bad('morada_necessaria', `Indique a morada de ${label} no bairro ${bairro.name}.`);
         }
         const address = typeof location.text === 'string' ? location.text.trim().slice(0, 200) : '';
-        body[k] = { lat: location.lat, lon: location.lon, text: [bairro.name, address, ref].filter(Boolean).join(', ') };
+        const parts = [bairro.name, address, ref].filter(Boolean);
+        body[k] = { lat: location.lat, lon: location.lon, text: [...new Set(parts)].join(', ') };
       }
     }
   }
@@ -163,7 +191,10 @@ r.post('/quotes', async (c) => {
     if (!cov.ok) throw bad('fora_cobertura', `Local de ${label}: ${cov.reason}`);
   }
 
+  const samePlace = () => bad('locais_iguais', 'A recolha e a entrega ficam no mesmo ponto. Indique uma morada diferente para a entrega.');
+  if (b.pickup.lat === b.dropoff.lat && b.pickup.lon === b.dropoff.lon) throw samePlace();
   const route = await roadRoute(c.env, b.pickup, b.dropoff);
+  if (route.distance_m === 0) throw samePlace();
   const dErr = checkRoadDistance(route.distance_m, limits.max_road_distance_m);
   if (dErr) throw bad('distancia', dErr);
 
@@ -212,6 +243,8 @@ r.post('/quotes', async (c) => {
   );
   return c.json({
     quote_id: id,
+    pickup_text: b.pickup.text,
+    dropoff_text: b.dropoff.text,
     road_distance_m: route.distance_m,
     estimated_duration_s: route.duration_s,
     route_geometry: route.geometry ?? null,

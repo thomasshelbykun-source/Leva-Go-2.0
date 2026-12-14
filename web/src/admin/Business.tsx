@@ -1,3 +1,5 @@
+import { cleanName, nameKey, matchBairros } from '../../../shared/bairros';
+import { IN_APP } from '../shared/inapp';
 import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { dateTime, km, lbl, PAY_METHOD, mt, SERVICE, todayMaputo, WEEKDAYS } from '../shared/format';
@@ -402,8 +404,8 @@ export function Zones() {
 
 export function Bairros() {
   const { api } = useSession();
-  const [params] = useSearchParams();
-  type Bairro = { id: string; name: string; active: number; lat: number | null; lon: number | null };
+  const [params, setParams] = useSearchParams();
+  type Bairro = { id: string; city: string; name: string; active: number; lat: number | null; lon: number | null };
   const q = useLoad(() => api.get<Bairro[]>('/admin/bairros'), []);
   const empty = { id: '', name: '', active: true };
   const [edit, setEdit] = useState<typeof empty | null>(params.has('adicionar') ? empty : null);
@@ -414,37 +416,49 @@ export function Bairros() {
   const [saved, setSaved] = useState('');
   const a = useAction();
   const start = (bairro?: Bairro) => {
+    a.setError(null);
     setEdit(bairro ? { id: bairro.id, name: bairro.name, active: !!bairro.active } : empty);
     setShowMap(false);
     setMarking(false);
     setPin(null);
     setSaved('');
   };
+  const close = () => {
+    setEdit(null);
+    a.setError(null);
+    if (params.has('adicionar')) setParams({}, { replace: true });
+  };
   const save = async (another: boolean) => {
     if (!edit) return;
-    const name = edit.name.trim();
+    const name = cleanName(edit.name);
     const result = await a.run(() => edit.id
       ? api.put(`/admin/bairros/${edit.id}`, { name, active: edit.active, ...pin })
       : api.post('/admin/bairros', { name }));
     if (result) {
       if (another) start();
-      else setEdit(null);
+      else close();
+      setFind('');
       setSaved(`«${name}» guardado.`);
       q.reload();
     }
   };
-  const valid = edit && edit.name.trim().length >= 2;
-  const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const city = q.data?.find(b => b.id === edit?.id)?.city ?? 'Quelimane';
+  const duplicate = edit && q.data?.find(b => b.city === city && b.id !== edit.id && nameKey(b.name) === nameKey(edit.name));
+  const valid = edit && edit.name.trim().length >= 2 && !duplicate;
   return (
     <Page title="Bairros" wide actions={!edit && <Button onClick={() => start()}>+ Adicionar bairro</Button>}>
       {saved && <Notice tone="ok">{saved}</Notice>}
       {edit && <Card><form className="stack" onSubmit={e => { e.preventDefault(); if (valid && !a.busy) void save(false); }}>
         <h3>{edit.id ? 'Editar bairro' : 'Novo bairro'}</h3>
         <Field label="Nome do bairro"><input required minLength={2} maxLength={60} autoFocus value={edit.name}
-          onChange={e => setEdit({ ...edit, name: e.target.value })} /></Field>
+          onChange={e => { setSaved(''); a.setError(null); setEdit({ ...edit, name: e.target.value }); }} /></Field>
+        {duplicate && <Notice tone="warn">
+          «{duplicate.name}» já existe{duplicate.active ? '' : ' e está inactivo'}.{' '}
+          <button type="button" className="link" onClick={() => start(duplicate)}>{duplicate.active ? 'Editar bairro existente' : 'Abrir para reactivar'}</button>
+        </Notice>}
         {edit.id && <>
           <label className="check"><input type="checkbox" checked={edit.active} onChange={e => setEdit({ ...edit, active: e.target.checked })} /> Activo</label>
-          <button type="button" className="link" onClick={() => setMarking(!marking)}>Marcar centro no mapa</button>
+          {!IN_APP && <button type="button" className="link" onClick={() => setMarking(!marking)}>Marcar centro no mapa</button>}
           {marking && <MapView height={240} markers={pin ? [{ ...pin, kind: 'area', title: edit.name }] : []}
             onClick={(lat, lon) => setPin({ lat, lon })} />}
         </>}
@@ -452,17 +466,17 @@ export function Bairros() {
         <div className="row-end wrap bairro-actions">
           <Button type="submit" busy={a.busy} disabled={!valid}>Guardar</Button>
           {!edit.id && <Button type="button" kind="secondary" busy={a.busy} disabled={!valid} onClick={() => void save(true)}>Guardar e adicionar outro</Button>}
-          <Button type="button" kind="ghost" onClick={() => setEdit(null)}>Cancelar</Button>
+          <Button type="button" kind="ghost" disabled={a.busy} onClick={close}>Cancelar</Button>
         </div>
       </form></Card>}
       {!edit && <Loaded q={q}>{list => <Card className="stack">
         <h3>{list.filter(b => b.active).length} bairros activos</h3>
         <input type="search" placeholder="Procurar bairro" aria-label="Procurar bairro" value={find} onChange={e => setFind(e.target.value)} />
-        <Table head={['Bairro', 'Estado', '']} rows={list.filter(b => norm(b.name).includes(norm(find.trim()))).map(b => [
+        <Table head={['Bairro', 'Estado', '']} rows={matchBairros(list, find).map(b => [
           b.name, <Badge tone={b.active ? 'ok' : 'muted'}>{b.active ? 'Activo' : 'Inactivo'}</Badge>,
           <button className="link" onClick={() => { start(b); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Editar</button>,
         ])} />
-        <button type="button" className="link" aria-expanded={showMap} onClick={() => setShowMap(!showMap)}>Mapa dos bairros</button>
+        {!IN_APP && <button type="button" className="link" aria-expanded={showMap} onClick={() => setShowMap(!showMap)}>Mapa dos bairros</button>}
         {showMap && <MapView height={320} markers={list.flatMap(b => b.active && b.lat != null && b.lon != null ? [{ lat: b.lat, lon: b.lon, kind: 'area' as const, title: b.name }] : [])} />}
       </Card>}</Loaded>}
     </Page>

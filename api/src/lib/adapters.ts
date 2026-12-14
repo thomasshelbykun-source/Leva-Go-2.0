@@ -49,6 +49,7 @@ function testRoute(from: { lat: number; lon: number }, to: { lat: number; lon: n
 // ------------------------------------------------------------------ Pesquisa de moradas
 export interface Place {
   label: string;
+  addressType?: string;
   lat: number;
   lon: number;
 }
@@ -61,8 +62,8 @@ export async function searchPlaces(env: Env, q: string): Promise<Place[]> {
   try {
     const res = await fetch(url, { headers: { 'User-Agent': 'LevaGo/2.0 (levago.co.mz)', 'Accept-Language': 'pt' }, signal: AbortSignal.timeout(6000) });
     if (!res.ok) throw new Error();
-    const rows = (await res.json()) as { display_name: string; lat: string; lon: string }[];
-    return rows.map((r) => ({ label: r.display_name, lat: Number(r.lat), lon: Number(r.lon) }));
+    const rows = (await res.json()) as { display_name: string; lat: string; lon: string; addresstype?: string }[];
+    return rows.map((r) => ({ label: r.display_name, lat: Number(r.lat), lon: Number(r.lon), addressType: r.addresstype }));
   } catch {
     throw new ApiError(503, 'pesquisa_indisponivel', 'A pesquisa de moradas falhou. Escolha o local no mapa.');
   }

@@ -10,6 +10,8 @@ import { BairroField, type Bairro, type BairroPoint } from './Bairros';
 
 interface Quote {
   quote_id: string;
+  pickup_text?: string;
+  dropoff_text?: string;
   road_distance_m: number;
   estimated_duration_s: number;
   route_geometry: { type: string; coordinates: [number, number][] } | null;
@@ -108,6 +110,40 @@ export function NewOrder() {
   const [method, setMethod] = useState<string>('');
   const [idem] = useState(newIdempotencyKey);
   const a = useAction();
+
+  const sameBairro = !!pickup && pickup.bairro.id === dropoff?.bairro.id;
+  const samePoint = !!pickup?.point && !!dropoff?.point && pickup.point.lat === dropoff.point.lat && pickup.point.lon === dropoff.point.lon;
+  const locationsOk = !!pickup && !!dropoff && (!pickup.bairro.needs_point || !!pickup.point) &&
+    (!(dropoff.bairro.needs_point || sameBairro) || !!dropoff.point) && !samePoint;
+  const [locationNotice, setLocationNotice] = useState('');
+
+  // Um rascunho pode referir um bairro entretanto editado ou desactivado pelo ADM.
+  useEffect(() => {
+    const active = bairros.data;
+    if (!active) return;
+    const refresh = (local: BairroPoint | null) => {
+      if (!local) return null;
+      const bairro = active.find(b => b.id === local.bairro.id);
+      if (!bairro) return null;
+      if (bairro.name === local.bairro.name && bairro.needs_point === local.bairro.needs_point) return local;
+      return { bairro, reference: local.reference, point: null };
+    };
+    const from = refresh(pickup), to = refresh(dropoff);
+    if (from !== pickup || to !== dropoff) {
+      setPickup(from);
+      setDropoff(to);
+      setLocationNotice('A lista de bairros mudou. Confirme os locais deste pedido.');
+      setStep('locais');
+      setQuote(null);
+    }
+  }, [bairros.data, pickup, dropoff]);
+
+  useEffect(() => {
+    if (step !== 'locais') return;
+    const update = () => { if (!document.hidden) void bairros.reload(true); };
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, [step, bairros.reload]);
 
   // Guarda o pedido a cada alteração.
   useEffect(() => {
@@ -252,17 +288,24 @@ export function NewOrder() {
 
       {step === 'locais' && (
         <div className="ad-step">
+          {cfg?.pricing_published === false && home.data?.needs_plan && (
+            <Notice tone="warn">Ainda não há tarifa para envio sem plano.{' '}
+              <button type="button" className="link" onClick={() => nav('/cliente/planos')}>Ver planos</button>
+            </Notice>
+          )}
           {bairros.error && <ErrorBox error={bairros.error} retry={bairros.reload} />}
+          {locationNotice && <Notice tone="warn">{locationNotice}</Notice>}
           <BairroField kind="pickup"
             question={recolha ? 'Em que bairro fica o estabelecimento?' : 'Em que bairro recolhemos?'}
             placeholder="Escreve o nome do bairro"
-            bairros={bairros.data ?? []}
+            bairros={bairros.data} refresh={bairros.reload}
             value={pickup}
             onChange={setPickup}
           />
-          <BairroField kind="dropoff" question="Em que bairro entregamos?" placeholder="Escreve o nome do bairro" bairros={bairros.data ?? []} value={dropoff} onChange={setDropoff} />
+          <BairroField kind="dropoff" question="Em que bairro entregamos?" placeholder="Escreve o nome do bairro" bairros={bairros.data} refresh={bairros.reload} value={dropoff} onChange={setDropoff} same={sameBairro} />
           {bairros.loading && <small className="cx-note">A carregar os bairros…</small>}
-          <button type="button" className="cx-continue" disabled={!pickup || !dropoff || (pickup.bairro.needs_point && !pickup.point) || (dropoff.bairro.needs_point && !dropoff.point)} onClick={() => setStep('detalhes')}>
+          {samePoint && <Notice tone="warn">Escolha locais diferentes para a recolha e a entrega.</Notice>}
+          <button type="button" className="cx-continue" disabled={bairros.loading || !!bairros.error || !locationsOk} onClick={() => { a.setError(null); setLocationNotice(''); setStep('detalhes'); }}>
             Continuar <Icon name="arrowRight" size={26} />
           </button>
         </div>
@@ -425,6 +468,14 @@ export function NewOrder() {
             <Icon name="info" size={18} /> A previsão inclui a atribuição do estafeta, a recolha e a entrega.
           </Notice>
           <ErrorBox error={a.error} />
+          {a.error && ['bairro', 'morada_necessaria', 'locais_iguais', 'fora_cobertura', 'distancia', 'rota_inexistente'].includes(a.error.code) && (
+            <Button kind="secondary" onClick={() => {
+              setLocationNotice(a.error!.message);
+              a.setError(null);
+              setStep('locais');
+              void bairros.reload(true);
+            }}>Corrigir locais</Button>
+          )}
           <div className="row-between">
             <Button kind="ghost" onClick={() => setStep('detalhes')}>
               Voltar
@@ -443,8 +494,8 @@ export function NewOrder() {
             <KV
               items={[
                 ...(recolha ? ([['Recolha em', est.establishment_name]] as [string, string][]) : []),
-                ['De', `${pickup!.bairro.name}${pickup!.reference.trim() ? ` (${pickup!.reference.trim()})` : ''}`],
-                ['Para', `${dropoff!.bairro.name}${dropoff!.reference.trim() ? ` (${dropoff!.reference.trim()})` : ''}`],
+                ['De', quote.pickup_text ?? `${pickup!.bairro.name}${pickup!.reference.trim() ? ` (${pickup!.reference.trim()})` : ''}`],
+                ['Para', quote.dropoff_text ?? `${dropoff!.bairro.name}${dropoff!.reference.trim() ? ` (${dropoff!.reference.trim()})` : ''}`],
                 ['Quem recebe', `${d.recipient_name.trim()} · ${d.recipient_phone.trim()}`],
                 ['Peso', `${String(weight).replace('.', ',')} kg`],
                 ['Modalidade', service === 'normal' ? 'Normal' : 'Expressa'],

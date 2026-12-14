@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { exactBairro, matchBairros } from '../../../shared/bairros';
 import { LocationPicker, type Point } from './LocationPicker';
 import { Icon } from '../shared/brand';
 
@@ -9,120 +10,78 @@ export interface Bairro {
   needs_point?: boolean;
 }
 
-/** Local escolhido pelo nome do bairro, com uma referência opcional (rua, casa, ponto conhecido). */
 export interface BairroPoint {
   bairro: Bairro;
   reference: string;
   point?: Point | null;
 }
 
-/** Compara nomes sem acentos nem maiúsculas: "icidua" encontra "Icídua". */
-export const norm = (s: string) =>
-  s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/º/g, 'o')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-
-/** Bairros que correspondem ao texto escrito: primeiro os que começam pelo texto. */
-export function matchBairros(list: Bairro[], text: string, max = 6): Bairro[] {
-  const q = norm(text);
-  if (!q) return [];
-  const starts = list.filter((b) => norm(b.name).startsWith(q) || norm(b.name).split(' ').some((w) => w.startsWith(q)));
-  const has = list.filter((b) => !starts.includes(b) && norm(b.name).includes(q));
-  return [...starts, ...has].slice(0, max);
-}
-
-/** Campo do passo Locais: o cliente escreve o nome do bairro e escolhe da lista. */
-export function BairroField({
-  question,
-  kind,
-  placeholder,
-  bairros,
-  value,
-  onChange,
-}: {
+export function BairroField({ question, kind, placeholder, bairros, value, onChange, same, refresh }: {
   question: string;
   kind: 'pickup' | 'dropoff';
   placeholder: string;
-  bairros: Bairro[];
+  bairros: Bairro[] | null;
   value: BairroPoint | null;
   onChange: (p: BairroPoint | null) => void;
+  same?: boolean;
+  refresh: () => void;
 }) {
   const [text, setText] = useState(value?.bairro.name ?? '');
-  const [ref, setRef] = useState(value?.reference ?? '');
-  const results = useMemo(() => (value ? [] : matchBairros(bairros, text)), [bairros, text, value]);
+  const [focused, setFocused] = useState(false);
+  const results = bairros && !value && (text.trim() || focused) ? matchBairros(bairros, text) : [];
+  const select = (bairro: Bairro) => onChange({ bairro, reference: '' });
+
+  useEffect(() => {
+    if (value && exactBairro([value.bairro], text) === undefined) setText(value.bairro.name);
+  }, [value?.bairro.name]);
+
+  // Uma pesquisa escrita antes de a lista chegar também escolhe o nome completo.
+  useEffect(() => {
+    if (value || !bairros || !text.trim()) return;
+    const exact = exactBairro(bairros, text);
+    if (exact) onChange({ bairro: exact, reference: '' });
+  }, [bairros, text, value, onChange]);
 
   const type = (t: string) => {
     setText(t);
-    // Nome escrito por inteiro (sem contar acentos): fica escolhido sem tocar na lista.
-    const exact = bairros.find((b) => norm(b.name) === norm(t));
-    onChange(exact ? { bairro: exact, reference: ref } : null);
+    const exact = bairros && exactBairro(bairros, t);
+    if (!exact) onChange(null);
+    else if (exact.id !== value?.bairro.id) select(exact);
   };
-  const pick = (b: Bairro) => {
-    setText(b.name);
-    onChange({ bairro: b, reference: ref });
-  };
-
+  const needPoint = !!value && (value.bairro.needs_point || same);
   return (
-    <div className="stack-sm">
+    <div className="stack-sm" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}>
       <h3 className="ad-q">{question}</h3>
-      <label className={`ad-input ${value ? 'ad-filled' : ''}`}>
+      <div className={`ad-input ${value ? 'ad-filled' : ''}`}>
         <Icon name="pin" />
-        <input
-          value={text}
-          onChange={(e) => type(e.target.value)}
-          placeholder={placeholder}
-          autoComplete="off"
-          aria-label={question}
-          maxLength={60}
-        />
-        {text && (
-          <button
-            type="button"
-            className="ad-clear"
-            aria-label="Limpar"
-            onClick={() => {
-              setText('');
-              onChange(null);
-            }}
-          >
-            <Icon name="close" size={16} />
-          </button>
-        )}
-      </label>
+        <input value={text} onChange={e => type(e.target.value)} placeholder={placeholder}
+          onFocus={() => setFocused(true)} autoComplete="off" aria-label={question} maxLength={80} />
+        {text && <button type="button" className="ad-clear" aria-label="Limpar" onClick={() => type('')}>
+          <Icon name="close" size={16} />
+        </button>}
+      </div>
       {results.length > 0 && (
-        <ul className="ad-results" role="listbox">
-          {results.map((b) => (
+        <ul className="ad-results bairro-results">
+          {results.map(b => (
             <li key={b.id}>
-              <button type="button" onClick={() => pick(b)}>
+              <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => { setText(b.name); select(b); }}>
                 <Icon name="pin" size={18} /> {b.name}
               </button>
             </li>
           ))}
         </ul>
       )}
-      {text.trim().length >= 2 && !value && results.length === 0 && (
-        <p className="field-error">Não encontrámos este bairro na nossa área. Verifique o nome ou contacte o apoio.</p>
+      {bairros && text.trim().length >= 2 && !value && results.length === 0 && (
+        <p className="field-error">Não encontrámos este bairro. Verifique o nome ou <button type="button" className="link" onClick={refresh}>actualize a lista</button>.</p>
       )}
-      {value?.bairro.needs_point && (
-        <LocationPicker key={value.bairro.id} kind={kind} label={`Morada em ${value.bairro.name}`} value={value.point ?? null}
-          onChange={point => onChange({ ...value, point })} />
+      {needPoint && value && (
+        <LocationPicker key={value.bairro.id} kind={kind} bairro={value.bairro} same={same}
+          value={value.point ?? null} onChange={point => onChange({ ...value, point })} />
       )}
-      {value && !value.bairro.needs_point && (
-        <input
-          className="ad-ref"
-          value={ref}
-          maxLength={200}
-          placeholder="Rua, casa ou ponto de referência (opcional)"
-          aria-label="Referência"
-          onChange={(e) => {
-            setRef(e.target.value);
-            onChange({ ...value, reference: e.target.value });
-          }}
-        />
+      {value && (
+        <input className="ad-ref" value={value.reference} maxLength={200}
+          placeholder="Rua, casa ou ponto de referência (opcional)" aria-label="Referência"
+          onChange={e => onChange({ ...value, reference: e.target.value })} />
       )}
     </div>
   );

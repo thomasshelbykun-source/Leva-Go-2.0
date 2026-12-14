@@ -125,6 +125,54 @@ export async function testarEcras(ctx) {
   }
 
   try {
+    console.log('Bairro só com nome, pesquisa no Android e entrega no mesmo bairro');
+    {
+      const created = await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Floresta   Teste' } });
+      const { page, context, errors } = await open('cliente', '/cliente/nova?app=android');
+      const fields = page.getByPlaceholder('Escreve o nome do bairro');
+      const next = page.getByRole('button', { name: /Continuar/ }).first();
+      await fields.first().fill('Bairro de Icidua');
+      await fields.nth(1).fill('Floresta Teste');
+      const search = page.getByLabel('Morada de entrega');
+      await search.waitFor();
+      ok(await next.isDisabled() && await page.locator('.leaflet-container').count() === 0, 'novo bairro sem centro indica como escolher uma morada na app');
+      ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'pesquisa de morada cabe no telemóvel');
+      await search.fill('Mercado Central');
+      await page.getByRole('button', { name: 'Procurar', exact: true }).click();
+      await page.getByRole('button', { name: /Mercado Central, Quelimane/ }).click();
+      ok(await next.isEnabled(), 'morada escolhida completa o bairro sem mapa');
+      await page.getByLabel('Referência', { exact: true }).nth(1).fill('Casa azul');
+      await fields.nth(1).fill('Icidua');
+      await page.getByText(/A entrega é no mesmo bairro/).waitFor();
+      ok(await next.isDisabled() && !(await page.getByLabel('Referência', { exact: true }).nth(1).inputValue()), 'mudar de bairro limpa a morada e a referência antigas');
+      await search.fill('Mercado');
+      await search.press('Enter');
+      await page.getByRole('button', { name: /Mercado, Quelimane/ }).click();
+      ok(await next.isEnabled(), 'locais distintos no mesmo bairro permitem avançar');
+      await next.click();
+      await page.getByText('Dados da encomenda').waitFor();
+      ok(errors.length === 0, 'bairros no Android sem erros');
+      await context.close();
+
+      const web = await open('cliente', '/cliente/nova');
+      const centre = { lat: -17.867, lon: 36.889, label: 'Floresta Teste, Quelimane' };
+      await web.page.route('**/v1/bairros/' + created.data.id + '/locais', route => route.fulfill({json:{centre, options:[centre]}}));
+      const inputs = web.page.getByPlaceholder('Escreve o nome do bairro');
+      await inputs.first().fill('Floresta Teste');
+      await web.page.getByText('Centro de Floresta Teste').waitFor();
+      await inputs.nth(1).fill('Coalane');
+      ok(await web.page.getByRole('button', { name: /Continuar/ }).first().isEnabled(), 'centro identificado dispensa passos adicionais');
+      if (process.env.E2E_SHOTS) await web.page.screenshot({path:join(process.env.E2E_SHOTS, 'bairro-centro.png'), fullPage:true});
+      await web.page.route('**/v1/bairros', async route => {
+        const response = await route.fetch();
+        const list = await response.json();
+        await route.fulfill({response, json:list.filter(b => b.id !== created.data.id)});
+      });
+      await web.page.reload();
+      await web.page.getByText(/A lista de bairros mudou/).waitFor();
+      ok(await web.page.getByRole('button', { name: /Continuar/ }).first().isDisabled(), 'um bairro removido do rascunho exige nova escolha');
+      await web.context.close();
+    }
     console.log('Página inicial (sem sessão)');
     {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -388,6 +436,22 @@ export async function testarEcras(ctx) {
       await page.getByLabel('Nome do bairro').fill('Saguar Teste Editado');
       await page.getByRole('button', { name: 'Guardar', exact: true }).click();
       await page.getByText('«Saguar Teste Editado» guardado.').waitFor();
+      await page.getByRole('button', { name: '+ Adicionar bairro' }).click();
+      await page.getByLabel('Nome do bairro').fill('ságuar    teste editado');
+      await page.getByRole('button', { name: 'Editar bairro existente' }).waitFor();
+      ok(await page.getByRole('button', { name: 'Guardar', exact: true }).isDisabled(), 'o painel identifica um bairro repetido antes de guardar');
+      await page.getByRole('button', { name: 'Editar bairro existente' }).click();
+      await page.getByLabel('Activo', { exact: true }).uncheck();
+      await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+      await page.getByText('«Saguar Teste Editado» guardado.').waitFor();
+      await page.getByRole('button', { name: '+ Adicionar bairro' }).click();
+      await page.getByLabel('Nome do bairro').fill('Saguar Teste Editado');
+      await page.getByRole('button', { name: 'Abrir para reactivar' }).click();
+      await page.getByLabel('Activo', { exact: true }).check();
+      await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+      await page.getByText('«Saguar Teste Editado» guardado.').waitFor();
+      const live = await api('GET', '/bairros', { token: tokens.cliente });
+      ok(live.data.filter(b => b.name === 'Saguar Teste Editado').length === 1, 'reactivar repõe o mesmo bairro na lista sem duplicar');
       ok(errors.length === 0, 'Bairros: edição sem motivo e sem coordenadas');
       await context.close();
     }
