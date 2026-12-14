@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MapView } from '../shared/map';
 import { IN_APP } from '../shared/inapp';
 import { useSession } from '../shared/session';
@@ -19,102 +19,143 @@ interface Address {
   lon: number;
 }
 
-/** Escolha de local: morada guardada, pesquisa, toque no mapa ou localização actual. */
-export function LocationPicker({ label, value, onChange, kind }: { label: string; value: Point | null; onChange: (p: Point | null) => void; kind: 'pickup' | 'dropoff' }) {
+type Place = { label: string; lat: number; lon: number };
+type LocalOptions = { centre: Place | null; options: Place[] };
+
+/** Só abre a pesquisa quando falta o centro do bairro ou os dois locais coincidem. */
+export function LocationPicker({ bairro, same, value, onChange, kind }: {
+  bairro: { id: string; name: string; city?: string }; same?: boolean;
+  value: Point | null; onChange: (p: Point | null) => void; kind: 'pickup' | 'dropoff';
+}) {
   const { api } = useSession();
   const [q, setQ] = useState('');
-  const [results, setResults] = useState<{ label: string; lat: number; lon: number }[]>([]);
+  const [results, setResults] = useState<Place[]>([]);
   const [saved, setSaved] = useState<Address[]>([]);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [ref, setRef] = useState('');
-  const [base, setBase] = useState<{ lat: number; lon: number; label: string } | null>(value ? { lat: value.lat, lon: value.lon, label: value.text } : null);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [map, setMap] = useState(false);
+  const current = useRef(0);
+  const change = useRef(onChange);
+  change.current = onChange;
+  const endpoint = `/bairros/${encodeURIComponent(bairro.id)}/locais`;
+  const label = kind === 'pickup' ? 'recolha' : 'entrega';
+  const choose = (p: Place) => {
+    ++current.current;
+    setBusy(false);
+    setMsg('');
+    setQ('');
+    setMap(false);
+    change.current({ lat: p.lat, lon: p.lon, text: p.label });
+  };
 
   useEffect(() => {
     api.get<Address[]>('/addresses').then(setSaved).catch(() => setSaved([]));
   }, [api]);
 
+  // Uma resposta antiga nunca substitui um local que o cliente acabou de escolher.
   useEffect(() => {
-    if (q.trim().length < 3) {
-      setResults([]);
-      return;
-    }
-    const t = setTimeout(() => {
-      api.get(`/places?q=${encodeURIComponent(q.trim())}`).then(setResults).catch((e) => setMsg(e.message));
-    }, 450);
-    return () => clearTimeout(t);
-  }, [q, api]);
+    const request = ++current.current;
+    setBusy(false);
+    if (value || same) return () => { ++current.current; };
+    setBusy(true);
+    const timer = setTimeout(async () => {
+      if (request !== current.current) return;
+      try {
+        const data = await api.get<LocalOptions>(endpoint);
+        if (request !== current.current) return;
+        setResults(data.options);
+        if (data.centre) choose({ ...data.centre, label: bairro.name });
+      } catch {
+        if (request === current.current) setMsg('Não foi possível localizar o bairro automaticamente. Escolha a morada.');
+      } finally {
+        if (request === current.current) setBusy(false);
+      }
+    }, 300);
+    return () => { ++current.current; clearTimeout(timer); };
+  }, [api, endpoint, same, bairro.name]);
 
-  // O texto final junta a morada e a referência dada pelo cliente.
-  useEffect(() => {
-    if (!base) return onChange(null);
-    const text = ref.trim() ? `${ref.trim()}, ${base.label}` : base.label;
-    onChange({ lat: base.lat, lon: base.lon, text });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, ref]);
-
-  const choose = async (lat: number, lon: number, lbl?: string) => {
-    setMsg(null);
+  const search = async () => {
+    if (q.trim().length < 3) return;
+    const request = ++current.current;
+    setBusy(true);
+    setMsg('');
     setResults([]);
-    if (lbl) return setBase({ lat, lon, label: lbl });
     try {
-      const r = await api.get<{ label: string; coverage: { ok: boolean; reason?: string } }>(`/places/reverse?lat=${lat}&lon=${lon}`);
-      if (!r.coverage.ok) setMsg(r.coverage.reason ?? 'Fora da zona de cobertura.');
-      setBase({ lat, lon, label: r.label });
-    } catch (e) {
-      setMsg((e as Error).message);
+      const data = await api.get<LocalOptions>(endpoint + '?q=' + encodeURIComponent(q.trim()));
+      if (request !== current.current) return;
+      setResults(data.options);
+      if (!data.options.length) setMsg('Não encontrámos essa morada na área de serviço. Tente uma rua ou um local conhecido.');
+    } catch {
+      if (request === current.current) setMsg('A pesquisa não respondeu. Tente novamente ou use a sua localização.');
+    } finally {
+      if (request === current.current) setBusy(false);
     }
   };
-
+  const locate = async (lat: number, lon: number, request: number) => {
+    if (request !== current.current) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await api.get<{ label: string; coverage: { ok: boolean; reason?: string } }>(`/places/reverse?lat=${lat}&lon=${lon}`);
+      if (request !== current.current) return;
+      if (!r.coverage.ok) setMsg(r.coverage.reason ?? 'Fora da área de cobertura.');
+      else choose({ lat, lon, label: /^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(r.label) ? 'Local indicado no mapa' : r.label });
+    } catch {
+      if (request === current.current) setMsg('Não conseguimos confirmar a localização. Tente novamente.');
+    } finally {
+      if (request === current.current) setBusy(false);
+    }
+  };
   const here = () => {
     if (!navigator.geolocation) return setMsg('Este dispositivo não indica a localização.');
+    const request = ++current.current;
+    setBusy(true);
+    setMsg('');
     navigator.geolocation.getCurrentPosition(
-      (p) => void choose(p.coords.latitude, p.coords.longitude),
-      () => setMsg('Não foi possível obter a localização. Autorize o acesso ou escreva o endereço.'),
-      { enableHighAccuracy: true, timeout: 10000 },
+      p => void locate(p.coords.latitude, p.coords.longitude, request),
+      () => { if (current.current === request) { setBusy(false); setMsg('Autorize a localização ou pesquise a morada.'); } },
+      { enableHighAccuracy: true, timeout: 9000 },
     );
   };
 
+  if (value) return (
+    <div className="bairro-point">
+      <span>{value.text === bairro.name ? `Centro de ${bairro.name}` : value.text}</span>
+      <button type="button" className="link" onClick={() => onChange(null)}>Alterar local</button>
+    </div>
+  );
   return (
-    <div className="stack">
-      <h3>{label}</h3>
-      {saved.length > 0 && (
-        <div className="chips">
-          {saved.map((a) => (
-            <button key={a.id} type="button" className="chip" onClick={() => choose(a.lat, a.lon, a.description)}>
-              {a.label}
-            </button>
-          ))}
-        </div>
-      )}
-      <Field label="Pesquisar morada ou local de referência">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ex.: Mercado Central, Av. Julius Nyerere" />
-      </Field>
-      {results.length > 0 && (
-        <ul className="list">
-          {results.map((r, i) => (
-            <li key={i}>
-              <button type="button" onClick={() => choose(r.lat, r.lon, r.label)}>
-                {r.label}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <MapView height={220} markers={base ? [{ lat: base.lat, lon: base.lon, kind }] : []} onClick={(lat, lon) => void choose(lat, lon)} />
-      <div className="row-between">
-        <small>{IN_APP ? 'Escreva o endereço e escolha uma sugestão.' : 'Toque no mapa para marcar o ponto exacto.'}</small>
-        {kind === 'pickup' && (
-          <Button type="button" kind="secondary" onClick={here}>
-            Usar a minha localização
-          </Button>
-        )}
+    <div className="stack-sm bairro-picker">
+      <small>{same ? 'A entrega é no mesmo bairro. Escolha um local diferente para a entrega.' : `Escolha um local de ${label} em ${bairro.name}.`}</small>
+      <form className="bairro-search" onSubmit={e => { e.preventDefault(); void search(); }}>
+        <input className="ad-ref" type="search" aria-label={`Morada de ${label}`} value={q} maxLength={120}
+          placeholder="Rua ou local conhecido" onChange={e => {
+            ++current.current;
+            setBusy(false);
+            setMsg('');
+            setQ(e.target.value);
+            setResults([]);
+          }} />
+        <Button type="submit" kind="secondary" disabled={busy || q.trim().length < 3}>Procurar</Button>
+      </form>
+      {busy && <small role="status">A localizar…</small>}
+      {results.length > 0 && <ul className="ad-results bairro-results">
+        {results.map((r, i) => <li key={i}><button type="button" onClick={() => choose(r)}>
+          <Icon name="pin" size={16} /> {r.label}
+        </button></li>)}
+      </ul>}
+      {saved.length > 0 && <div className="chips">
+        {saved.map(a => <button key={a.id} type="button" className="chip"
+          onClick={() => choose({ lat: a.lat, lon: a.lon, label: a.description })}>{a.label}</button>)}
+      </div>}
+      <div className="row-between wrap">
+        <button type="button" className="link" onClick={here}>Usar a minha localização</button>
+        {!IN_APP && <button type="button" className="link" aria-expanded={map} onClick={() => setMap(!map)}>
+          {map ? 'Fechar mapa' : 'Marcar no mapa'}
+        </button>}
       </div>
+      {map && <MapView height={220} onClick={(lat, lon) => void locate(lat, lon, ++current.current)} />}
       {msg && <Notice tone="warn">{msg}</Notice>}
-      {base && (
-        <Field label="Referência (casa, cor do portão, ponto conhecido)">
-          <input value={ref} onChange={(e) => setRef(e.target.value)} maxLength={120} />
-        </Field>
-      )}
     </div>
   );
 }

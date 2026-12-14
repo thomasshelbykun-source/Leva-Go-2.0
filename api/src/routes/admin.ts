@@ -1,3 +1,4 @@
+import { cleanName, nameKey } from '../../../shared/bairros.js';
 import { paySuiteAdminStatus, paySuiteConfig, sealPaySuite } from '../lib/paysuite-config.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
@@ -748,17 +749,27 @@ function validateBairroPoint(b: { lat?: number; lon?: number }) {
   if ((b.lat == null) !== (b.lon == null)) throw bad('ponto', 'Escolha um ponto completo no mapa.');
 }
 
+async function checkBairroName(db: Db, city: string, name: string, currentId?: string) {
+  const existing = await all<{ id: string; name: string; active: number }>(db, 'SELECT id, name, active FROM bairros WHERE city = ?', city);
+  const duplicate = existing.find(b => b.id !== currentId && nameKey(b.name) === nameKey(name));
+  if (duplicate) throw conflict('bairro_existe', duplicate.active
+    ? 'Este bairro já está activo. Pode editá-lo na lista.'
+    : 'Este bairro está inactivo. Edite-o para o reactivar.');
+}
+
 r.post('/bairros', async (c) => {
   const u = admin(c);
   const b = need<{ name: string; lat?: number; lon?: number; city?: string; reason?: string }>(await c.req.json(), { ...bairroRules, city: v.optStr(60), ...reasonRule });
   validateBairroPoint(b);
-  const city = b.city?.trim() || 'Quelimane';
-  if (await one(c.env.DB, 'SELECT 1 FROM bairros WHERE city = ? AND lower(name) = lower(?)', city, b.name)) throw conflict('bairro_existe', 'Já existe um bairro com este nome.');
+  const city = cleanName(b.city || 'Quelimane');
+  b.name = cleanName(b.name);
+  await checkBairroName(c.env.DB, city, b.name);
   const id = uuid();
-  await c.env.DB.batch([
-    c.env.DB.prepare('INSERT INTO bairros (id, city, name, lat, lon, updated_by) VALUES (?,?,?,?,?,?)').bind(id, city, b.name, b.lat, b.lon, u.id),
-    auditStmt(c.env.DB, who(u), 'bairro.create', 'bairro', id, b.reason || 'Adicionar bairro', null, b),
-  ]);
+  const created = await guardedBatch(c.env.DB,
+    c.env.DB.prepare('INSERT INTO bairros (id, city, name, lat, lon, updated_by) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING').bind(id, city, b.name, b.lat, b.lon, u.id),
+    [auditStmt(c.env.DB, who(u), 'bairro.create', 'bairro', id, b.reason || 'Adicionar bairro', null, b)],
+  );
+  if (!created) throw conflict('bairro_existe', 'Já existe um bairro com este nome.');
   return c.json({ id }, 201);
 });
 
@@ -768,8 +779,8 @@ r.put('/bairros/:id', async (c) => {
   validateBairroPoint(b);
   const before = await one<{ city: string }>(c.env.DB, 'SELECT * FROM bairros WHERE id = ?', c.req.param('id'));
   if (!before) throw notFound();
-  if (await one(c.env.DB, 'SELECT 1 FROM bairros WHERE city = ? AND lower(name) = lower(?) AND id <> ?', before.city, b.name, c.req.param('id')))
-    throw conflict('bairro_existe', 'Já existe um bairro com este nome.');
+  b.name = cleanName(b.name);
+  await checkBairroName(c.env.DB, before.city, b.name, c.req.param('id'));
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE bairros SET name = ?, lat = COALESCE(?, lat), lon = COALESCE(?, lon), active = ?, updated_by = ?, updated_at = ? WHERE id = ?').bind(b.name, b.lat, b.lon, b.active ? 1 : 0, u.id, nowIso(), c.req.param('id')),
     auditStmt(c.env.DB, who(u), 'bairro.update', 'bairro', c.req.param('id'), b.reason, before, b),

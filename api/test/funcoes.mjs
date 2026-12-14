@@ -23,6 +23,13 @@ export async function testarFuncoes(ctx) {
   console.log('Cotação por bairro');
   const qb = await api('POST', '/quotes', { token: cli.token, body: { pickup: { bairro_id: 'bairro-cimento', reference: 'Junto ao mercado' }, dropoff: { bairro_id: 'bairro-coalane' }, weight_kg: 1, service_type: 'normal' } });
   ok(qb.status === 200 && qb.data.quote_id && qb.data.total_cents > 0, 'cotação com nomes de bairro devolve preço');
+  const sameArea = point => api('POST', '/quotes', { token: cli.token, body: {
+    pickup: { bairro_id: 'bairro-coalane' }, dropoff: { bairro_id: 'bairro-coalane', point }, weight_kg: 1, service_type: 'normal',
+  } });
+  ok((await sameArea()).data.error === 'locais_iguais', 'o mesmo centro duas vezes pede um destino diferente');
+  const intra = await sameArea({ lat: -17.859, lon: 36.899, text: 'Perto da escola' });
+  ok(intra.status === 200 && intra.data.road_distance_m > 0 && intra.data.dropoff_text.includes('Perto da escola'), 'entrega dentro do mesmo bairro calcula o percurso entre locais diferentes');
+  ok((await sameArea({ lat: -25, lon: 32 })).data.error === 'fora_cobertura', 'a entrega no mesmo bairro também valida a cobertura');
   const qx = await api('POST', '/quotes', { token: cli.token, body: { pickup: { bairro_id: 'bairro-inventado' }, dropoff: { bairro_id: 'bairro-coalane' }, weight_kg: 1, service_type: 'normal' } });
   ok(qx.status === 400 && qx.data.error === 'bairro', 'bairro desconhecido é rejeitado');
   ok((await api('POST', '/quotes', { token: cli.token, body: { pickup: { bairro_id: 'bairro-cimento', reference: 'x'.repeat(201) }, dropoff: { bairro_id: 'bairro-coalane' }, weight_kg: 1, service_type: 'normal' } })).status === 400, 'referência com mais de 200 caracteres é rejeitada');
@@ -38,6 +45,12 @@ export async function testarFuncoes(ctx) {
   const nb = await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Bairro de Teste' } });
   ok(nb.status === 201 && nb.data.id, 'admin cria bairro (auditado)');
   ok((await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'bairro de teste', lat: -17.87, lon: 36.89, reason: R } })).status === 409, 'nome repetido é rejeitado');
+  ok((await api('POST', '/admin/bairros', { token: adminToken, body: { name: '   BAÍRRO   de   teste ' } })).status === 409, 'acentos e espaços repetidos não duplicam o bairro');
+  const locaisPath = `/bairros/${nb.data.id}/locais`;
+  ok((await api('GET', locaisPath)).status === 401, 'a pesquisa no bairro exige autenticação');
+  const local = await api('GET', locaisPath + '?q=Mercado', { token: cli.token });
+  ok(local.status === 200 && local.data.options.length && !local.data.centre, 'uma morada encontrada no bairro pode ser escolhida sem mapa');
+  ok((await api('GET', locaisPath + '?q=ab', { token: cli.token })).status === 400, 'a pesquisa recusa texto demasiado curto');
   const quoteForNewBairro = { pickup: { bairro_id: nb.data.id }, dropoff: { bairro_id: 'bairro-coalane' }, weight_kg: 1, service_type: 'normal' };
   const priceWithPoint = point => api('POST', '/quotes', { token: cli.token, body: { ...quoteForNewBairro, pickup: { ...quoteForNewBairro.pickup, point } } });
   ok((await priceWithPoint()).data.error === 'morada_necessaria', 'bairro sem centro pede o local real antes de cotar');
@@ -46,6 +59,7 @@ export async function testarFuncoes(ctx) {
   ok((await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Longe', lat: 10, lon: 36.89, reason: R } })).status === 400, 'coordenadas fora de Moçambique são rejeitadas');
   ok((await api('PUT', `/admin/bairros/${nb.data.id}`, { token: adminToken, body: { name: 'Coalane', lat: -17.87, lon: 36.89, active: true, reason: R } })).status === 409, 'renomear para nome existente é rejeitado');
   ok((await api('PUT', `/admin/bairros/${nb.data.id}`, { token: adminToken, body: { name: 'Bairro de Teste', active: false } })).status === 200, 'admin desactiva o bairro');
+  ok((await api('GET', locaisPath, { token: cli.token })).status === 400, 'bairro desactivado não aceita pesquisa de moradas');
   ok(!(await api('GET', '/bairros', { token: cli.token })).data.some((b) => b.id === nb.data.id), 'bairro inactivo deixa de aparecer ao cliente');
   ok((await api('POST', '/quotes', { token: cli.token, body: { pickup: { bairro_id: nb.data.id }, dropoff: { bairro_id: 'bairro-coalane' }, weight_kg: 1, service_type: 'normal' } })).status === 400, 'bairro inactivo não aceita cotação');
   ok((await api('PUT', '/admin/bairros/nao-existe', { token: adminToken, body: { name: 'Xpto', lat: -17.87, lon: 36.89, active: true, reason: R } })).status === 404, 'editar bairro inexistente dá 404');

@@ -1,3 +1,4 @@
+import { nameKey } from '../../../shared/bairros.js';
 // Regras de negócio puras (sem base de dados), testadas em test/domain.test.ts.
 
 // ------------------------------------------------------------------ Geografia
@@ -29,6 +30,16 @@ export function coverageFor(lat: number, lon: number, zones: Zone[]): { ok: bool
   const zone = zones.find((z) => z.kind === 'coverage' && pointInPolygon(lat, lon, z.polygon));
   if (!zone) return { ok: false, reason: 'Local fora da área de cobertura.' };
   return { ok: true, zone };
+}
+
+// O geocodificador pode devolver uma loja com o mesmo nome do bairro.
+export function bairroCentre<T extends { label: string; addressType?: string }>(places: T[], name: string, city: string): T | null {
+  const matches = places.filter(p => {
+    if (!['neighbourhood', 'quarter', 'suburb', 'city_district', 'village', 'hamlet'].includes(p.addressType ?? '')) return false;
+    const [first, ...area] = p.label.split(',').map(nameKey);
+    return first === nameKey(name) && area.includes(nameKey(city));
+  });
+  return matches.length === 1 ? matches[0]! : null;
 }
 
 // ------------------------------------------------------------------ Horários (Africa/Maputo, UTC+2 sem horário de verão)
