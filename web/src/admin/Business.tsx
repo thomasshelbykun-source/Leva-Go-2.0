@@ -22,7 +22,7 @@ export function Subscriptions() {
   const save = useAction();
   const [dlg, setDlg] = useState<{ title: string; path: string; body: Record<string, unknown>; danger?: boolean } | null>(null);
   return (
-    <Page title="Subscrições" wide actions={<div className="row-end wrap"><Link to="/admin/definicoes?seccao=planos">Suplemento e plano recomendado</Link><Button onClick={() => setForm(empty)}>Novo plano</Button></div>}>
+    <Page title="Subscrições" wide actions={<div className="row-end wrap"><Link to="/admin/definicoes?seccao=planos">Pacote recomendado</Link><Button onClick={() => setForm(empty)}>Novo plano</Button></div>}>
       <Tabs value={tab} onChange={setTab} options={[['planos', 'Planos'], ['subscricoes', 'Subscrições'], ['faturas', 'Faturas']]} />
       {form && (
         <Card className="stack">
@@ -230,7 +230,7 @@ export function Pricing() {
       <Link className="link" to="/admin/paysuite">Configurar PaySuite</Link>
       <Link className="link" to="/admin/comissao">Comissão da LevaGo</Link>
     </div>}>
-      <Notice tone="warn">Os valores da tabela de preços ainda dependem de aprovação da direcção. Publique só valores aprovados.</Notice>
+      <Notice>Publique apenas preços aprovados. Aplicam-se a viagens fora do pacote. As entregas incluídas usam o saldo da subscrição.</Notice>
       <Card className="stack">
         <h3 id="editar-tarifa">{source ? (source.status === 'draft' ? `Editar rascunho v${source.version}` : `Nova versão a partir de v${source.version}`) : 'Nova versão (rascunho)'}</h3>
         <Table
@@ -267,12 +267,12 @@ export function Pricing() {
               const r = (t: string) => v.rules.find((x: any) => x.service_type === t);
               const fmt = (x: any) => (x ? `${mt(x.base_cents)} + ${mt(x.per_km_cents)}/km + ${mt(x.per_kg_cents)}/kg extra (mín. ${mt(x.min_total_cents)})` : '—');
               return [
-                `v${v.version}`, <Badge tone={v.status === 'published' ? 'ok' : v.status === 'draft' ? 'warn' : 'muted'}>{lbl(v.status)}</Badge>, v.note, fmt(r('normal')), fmt(r('expressa')),
+                `v${v.version}`, <Badge tone={v.id === 'pricing-test-1' ? 'warn' : v.status === 'published' ? 'ok' : v.status === 'draft' ? 'warn' : 'muted'}>{v.id === 'pricing-test-1' ? 'Só para testes' : lbl(v.status)}</Badge>, v.note, fmt(r('normal')), fmt(r('expressa')),
                 v.published_at ? `${dateTime(v.published_at)} · ${v.published_by_name ?? ''}` : '—',
                 <span className="row-end">
                   <button className="link" onClick={() => {
                     setSource(v);
-                    setNote(v.note ?? '');
+                    setNote(v.id === 'pricing-test-1' ? '' : v.note ?? '');
                     setSimOut(null);
                     setRules(v.rules.map((x: any) => ({ service_type: x.service_type, base: fromCents(x.base_cents), per_km: fromCents(x.per_km_cents), per_kg: fromCents(x.per_kg_cents), min: fromCents(x.min_total_cents) })));
                     document.getElementById('editar-tarifa')?.scrollIntoView({ block: 'center' });
@@ -595,20 +595,13 @@ export function Reports() {
 }
 
 // ------------------------------------------------------------------ 12 Definições
-const SETTING_LABELS: Record<string, string> = { plans: 'Pacotes e suplemento de entrega expressa', custody: 'Protecção das encomendas', company: 'Empresa', limits: 'Limites (só super-admin)', payments: 'Pagamentos (só super-admin)', courier_pay: 'Remuneração dos estafetas', scheduling: 'Agendamento', service_types: 'Modalidades', app: 'Aplicação' };
+const SETTING_LABELS: Record<string, string> = { plans: 'Pacotes de subscrição', custody: 'Protecção das encomendas', company: 'Empresa', limits: 'Limites (só super-admin)', payments: 'Pagamentos (só super-admin)', courier_pay: 'Remuneração dos estafetas', scheduling: 'Agendamento', service_types: 'Modalidades', app: 'Aplicação' };
 
 function PlanSettings({ value, onChange }: { value: Record<string, any>; onChange: (value: Record<string, any>) => void }) {
   const { api } = useSession();
   const plans = useLoad(() => api.get('/admin/plans'), []);
-  const [price, setPrice] = useState(fromCents(value.express_supplement_cents ?? 15000));
   return <>
-    <Field label="Suplemento de entrega expressa (MT)">
-      <input inputMode="decimal" value={price} onChange={e => {
-        setPrice(e.target.value);
-        const valid = /^\d+(?:[.,]\d{1,2})?$/.test(e.target.value);
-        onChange({ ...value, express_supplement_cents: valid ? toCents(e.target.value) : null });
-      }} />
-    </Field>
+    <p>Uma entrega incluída no pacote usa 1 viagem. O tarifário por viagem aplica-se apenas fora do pacote.</p>
     <Loaded q={plans}>{d => <Field label="Pacote recomendado"><select value={value.recommended_plan_id ?? 'plano-plus'}
       onChange={e => onChange({ ...value, recommended_plan_id: e.target.value })}>
       <option value="">Sem recomendação</option>

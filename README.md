@@ -33,6 +33,14 @@ DATABASE_URL='postgres://...' npm run db:seed      # zona e tarifa de teste (só
 
 A API cancela pedidos por pagar, expira subscrições e limpa dados antigos. Na Cloudflare corre a cada 15 minutos pelo agendador do Worker (`api/wrangler.toml`).
 
+## Viagens incluídas e avulsas
+
+Com uma subscrição activa, a aplicação usa uma viagem por envio ou recolha abrangido pelas condições contratadas, incluindo Expressa quando prevista no pacote. A confirmação não abre a PaySuite. O cancelamento permitido restitui a viagem.
+
+Sem saldo, com subscrição pendente ou expirada, ou fora das condições do pacote, o cliente vê o preço da viagem e decide se quer pagar. O primeiro quilograma está incluído. O adicional é calculado por kg iniciado.
+
+Em **Admin → Tarifas**, edite as duas modalidades, simule os valores e publique a nova versão aprovada. A tabela de teste não activa cobranças em produção. A migração `0013_viagens_incluidas.sql` permite usar o pacote mesmo numa instalação sem qualquer versão publicada. Os pedidos e pagamentos anteriores mantêm o seu histórico.
+
 ## Primeiro administrador
 
 1. Crie uma conta normal no site, em `/cliente/registo`.
@@ -88,5 +96,5 @@ TEST_DATABASE_URL='postgres://postgres@localhost:5432/postgres' npm run test:e2e
 - Integração real com M-Pesa e e-Mola.
 - Provedor de SMS (variáveis `SMS_PROVIDER_URL` e `SMS_PROVIDER_KEY`).
 - Servidor de rotas próprio (o OSRM público serve só para testes).
-- Preços finais aprovados pela direcção (a tarifa actual é de teste).
+- Publicação de preços finais aprovados pela direcção para viagens avulsas.
 - Versão APK com Capacitor.

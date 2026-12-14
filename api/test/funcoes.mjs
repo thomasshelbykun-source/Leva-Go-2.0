@@ -279,6 +279,12 @@ export async function testarFuncoes(ctx) {
   ok((await api('PUT', `/admin/pricing/${pv.data.id}`, { token: adminToken, body: {note:'Tarifas ajustadas', rules} })).status === 200, 'editar tarifário em rascunho');
   ok((await api('POST', `/admin/pricing/${pv.data.id}/publish`, { token: adminToken, body: { approved_confirmation: false, reason: R } })).status === 400, 'publicar preços exige confirmação da direcção');
 
+  const currentRates = (await api('GET', '/config')).data.trip_rates;
+  ok(currentRates.length === 2 && currentRates.find(r => r.service_type === 'normal').per_km_cents === 1500, 'rascunho de preços não aparece nas tarifas ao público');
+  ok((await api('POST', `/admin/pricing/${pv.data.id}/publish`, { token: adminToken, body: { approved_confirmation: true, reason: R } })).status === 200, 'publicação autorizada de tarifas no ambiente de teste');
+  const newRates = (await api('GET', '/config')).data.trip_rates;
+  ok(newRates.length === 2 && newRates.find(r => r.service_type === 'normal').per_km_cents === 1000 && newRates.find(r => r.service_type === 'expressa').min_total_cents === 10000, 'a tabela visível corresponde à versão publicada');
+
   console.log('Admin: relatórios');
   for (const kind of ['operacional', 'financeiro', 'subscricoes', 'desempenho']) {
     ok((await api('GET', `/admin/reports/${kind}`, { token: adminToken })).status === 200, `relatório ${kind}`);

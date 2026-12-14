@@ -14,7 +14,7 @@ export function Legal({ kind, onBack = () => history.back() }: { kind: LegalKind
         <p>Ao pedir uma entrega, indica os locais de recolha e destino, o peso, o conteúdo e um contacto válido para o destinatário. O serviço depende da zona, do horário e da disponibilidade de estafetas. A cotação mostra o preço em meticais antes da confirmação.</p>
         <p>Embala a encomenda de forma adequada e descreve qualquer fragilidade. Entrega o código de recolha quando entregares o volume ao estafeta. O destinatário deve confirmar o estado da embalagem antes de indicar o código de entrega.</p>
         <h2>Pagamentos e pacotes</h2>
-        <p>Ao escolher PaySuite, concluis o pagamento na página do prestador. A LevaGo apresenta o estado da operação na encomenda ou no pacote. Consulta o número de entregas, a validade e o suplemento de serviço expresso antes de comprar. A renovação do pacote é manual.</p>
+        <p>Ao escolher PaySuite, concluis o pagamento na página do prestador. A LevaGo apresenta o estado da operação na encomenda ou no pacote. Cada entrega incluída usa uma viagem do pacote activo, sem custo adicional. Fora do pacote, podes pagar por viagem. Consulta a validade e as modalidades incluídas antes de comprar. A renovação do pacote é manual.</p>
         <h2>Cancelamentos e apoio</h2>
         <p>Abre o pedido para consultar o estado e as opções de cancelamento disponíveis. Se houve uma cobrança, acompanha a devolução no apoio. Para comunicar atraso, dano, perda ou divergência de pagamento, abre uma ocorrência ou um pedido em Apoio e indica o código da encomenda.</p>
       </> : <>

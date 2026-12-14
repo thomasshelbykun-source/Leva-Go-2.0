@@ -285,12 +285,26 @@ async function main() {
     const plan = await api('POST', '/admin/plans', { token: adminToken, body: { name: 'Plano Teste', price_cents: 50000, period_days: 30, deliveries_included: 1, max_weight_kg: 15, service_types: ['normal'] } });
     await api('POST', `/admin/plans/${plan.data.id}/status`, { token: adminToken, body: { status: 'published', reason: 'Teste' } });
     const sub = await api('POST', '/subscriptions', { token: cli.token, body: { plan_id: plan.data.id } });
+    const normalTrip = { pickup: A, dropoff: B, weight_kg: 1, service_type: 'normal' };
+    const beforeActivation = await api('POST', '/quotes', { token: cli.token, body: normalTrip });
+    ok(beforeActivation.data.total_cents > 0 && !beforeActivation.data.covered_by_subscription, 'subscrição pendente não impede uma viagem avulsa');
     const spi = await api('POST', '/payments/intents', { token: cli.token, body: { subscription_id: sub.data.id, provider: 'sandbox', msisdn: '842000001' }, idem: 'pag-sub-1' });
     await api('POST', `/payments/intents/${spi.data.id}/simulate`, { token: cli.token, body: { outcome: 'succeeded' } });
-    const q3 = await api('POST', '/quotes', { token: cli.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'normal' } });
-    ok(q3.data.covered_by_subscription && q3.data.total_cents === 0, 'cotação coberta pela subscrição');
-    const o3 = await api('POST', '/orders', { token: cli.token, body: { ...orderBody, quote_id: q3.data.quote_id, payment_method: 'subscricao' }, idem: 'pedido-0004' });
-    ok(o3.data.status === 'PENDENTE_ATRIBUICAO', 'pedido coberto vai directo para atribuição');
+    const stale = await api('POST', '/orders', { token: cli.token, body: { ...orderBody, quote_id: beforeActivation.data.quote_id }, idem: 'stale-paid-0001' });
+    ok(stale.status === 409 && stale.data.error === 'saldo_alterado', 'não cobra a cotação anterior à activação do pacote');
+    const outside = await api('POST', '/quotes', { token: cli.token, body: { ...normalTrip, service_type: 'expressa' } });
+    ok(outside.data.total_cents > 0 && !outside.data.covered_by_subscription && outside.data.plan_remaining === 1, 'serviço fora do pacote tem preço avulso e conserva saldo');
+    const q3 = await api('POST', '/quotes', { token: cli.token, body: normalTrip });
+    const secondQuote = await api('POST', '/quotes', { token: cli.token, body: normalTrip });
+    ok(q3.data.covered_by_subscription && q3.data.total_cents === 0 && q3.data.plan_remaining === 1, 'cotação coberta pela subscrição');
+    const candidates = [q3, secondQuote].map((q, i) => ({ token: cli.token, body: { ...orderBody, quote_id: q.data.quote_id, payment_method: 'subscricao' }, idem: 'pedido-0004-' + i }));
+    const raced = await Promise.all(candidates.map(args => api('POST', '/orders', args)));
+    ok(raced.filter(r => r.status === 201).length === 1 && raced.some(r => r.status === 409 && r.data.error === 'saldo_alterado'), 'dois pedidos concorrentes não gastam duas vezes a última viagem');
+    const o3 = raced.find(r => r.status === 201) ?? raced[0];
+    ok(o3.data.status === 'PENDENTE_ATRIBUICAO' && o3.data.payment_status === 'not_required', 'pedido coberto vai directo para atribuição');
+    const replayTrip = await api('POST', '/orders', candidates[raced.indexOf(o3)]);
+    ok(replayTrip.status === 200 && replayTrip.data.id === o3.data.id, 'repetir pedido incluído não duplica viagem');
+    ok((await api('GET', '/home', {token: cli.token})).data.subscription.remaining === 0, 'saldo correcto após a última viagem');
     const q4 = await api('POST', '/quotes', { token: cli.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'normal' } });
     ok(!q4.data.covered_by_subscription && q4.data.total_cents > 0, 'benefício consumido uma só vez');
 
@@ -384,7 +398,7 @@ async function main() {
     ok(audit.data.items.some((x) => x.action === 'evidence.view'), 'acesso à prova fica na auditoria');
     ok((await api('GET', '/admin/security/summary', { token: adminToken })).data.by_category.length > 0, 'indicadores de segurança');
     }
-    console.log('Planos, Expressa e créditos expressos');
+    console.log('Prioridade da subscrição, saldo e tarifa por viagem');
     const pc = await register('Paula Plano', '844000002');
     const p_h0 = await api('GET', '/home', { token: pc.token });
     ok(p_h0.data.needs_plan && ['plano-basico','plano-essencial','plano-plus','plano-empresarial'].every((id) => p_h0.data.plans.some((x) => x.id === id)), 'cliente novo vê os 4 planos na página inicial');
@@ -395,23 +409,29 @@ async function main() {
     ok(!p_h1.data.needs_plan && p_h1.data.subscription.remaining === 3, 'com plano activo a página inicial mostra o saldo (3)');
     const p_qn2 = await api('POST', '/quotes', { token: pc.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'normal' } });
     ok(p_qn2.data.total_cents === 0 && p_qn2.data.breakdown.plan_unit, 'Normal com plano: sem custo, desconta 1 encomenda');
+    await adminSql(dbUrl, "UPDATE subscriptions SET current_period_end='2020-01-01T00:00:00.000Z' WHERE id=$1", [p_s2.data.id]);
+    const expiredTrip = await api('POST', '/quotes', { token: pc.token, body: normalTrip });
+    ok(expiredTrip.data.total_cents > 0 && !expiredTrip.data.covered_by_subscription, 'pacote expirado permite pagar uma viagem');
+    const oldQuote = await api('POST', '/orders', { token: pc.token, body: { ...orderBody, quote_id: p_qn2.data.quote_id, payment_method: 'subscricao' }, idem: 'expired-plan-1' });
+    ok(oldQuote.status === 409 && oldQuote.data.error === 'saldo_alterado', 'expiração após cotação não gera cobrança automática');
+    await adminSql(dbUrl, 'UPDATE subscriptions SET current_period_end=$1 WHERE id=$2', [p_h1.data.subscription.period_end, p_s2.data.id]);
     const p_qe2 = await api('POST', '/quotes', { token: pc.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'expressa' } });
-    ok(p_qe2.data.total_cents === 15000 && p_qe2.data.breakdown.express_supplement_cents === 15000, 'Expressa com plano: só o suplemento de 150 MT');
+    ok(p_qe2.data.total_cents === 0 && p_qe2.data.covered_by_subscription && p_qe2.data.plan_remaining === 3, 'Expressa incluída, sem suplemento');
     const p_oe2 = await api('POST', '/orders', { token: pc.token, body: { ...orderBody, quote_id: p_qe2.data.quote_id, payment_method: 'sandbox' }, idem: 'pedido-p001' });
-    ok(p_oe2.data.status === 'AGUARDA_PAGAMENTO', 'Expressa com plano pede pagamento do suplemento');
+    ok(p_oe2.data.status === 'PENDENTE_ATRIBUICAO' && p_oe2.data.payment_method === 'subscricao' && p_oe2.data.price_cents === 0, 'o servidor dá prioridade ao pacote mesmo se receber método de pagamento');
     const p_pe2 = await api('POST', '/payments/intents', { token: pc.token, body: { order_id: p_oe2.data.id, provider: 'sandbox', msisdn: '842000002' }, idem: 'pag-p001' });
-    await api('POST', `/payments/intents/${p_pe2.data.id}/simulate`, { token: pc.token, body: { outcome: 'succeeded' } });
-    ok((await api('GET', '/home', { token: pc.token })).data.subscription.remaining === 2, 'Expressa também desconta 1 encomenda');
+    ok(p_pe2.status === 409 && p_pe2.data.error === 'pagamento_desnecessario', 'API impede cobrança de uma viagem do pacote');
+    ok((await api('GET', '/home', { token: pc.token })).data.subscription.remaining === 2, 'Expressa desconta 1 viagem');
     const p_ce2 = await api('POST', `/orders/${p_oe2.data.id}/cancel`, { token: pc.token, body: { reason: 'Mudei de ideias' } });
     const p_h2 = await api('GET', '/home', { token: pc.token });
-    ok(p_ce2.data.status === 'CANCELADO' && p_h2.data.subscription.remaining === 3 && p_h2.data.express_credits === 1, 'cancelar antes da recolha devolve a encomenda e dá 1 crédito expresso');
-    const p_qe3 = await api('POST', '/quotes', { token: pc.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'expressa' } });
-    ok(p_qe3.data.total_cents === 0 && p_qe3.data.breakdown.express_credit, 'próxima Expressa usa o crédito, sem pagamento');
-    const p_oe3 = await api('POST', '/orders', { token: pc.token, body: { ...orderBody, quote_id: p_qe3.data.quote_id, payment_method: 'subscricao' }, idem: 'pedido-p002' });
-    ok(p_oe3.data.status === 'PENDENTE_ATRIBUICAO' && (await api('GET', '/home', { token: pc.token })).data.express_credits === 0, 'crédito usado uma só vez');
-    await api('POST', `/orders/${p_oe3.data.id}/cancel`, { token: pc.token, body: { reason: 'Teste do crédito' } });
-    ok((await api('GET', '/home', { token: pc.token })).data.express_credits === 1, 'cancelar Expressa paga com crédito devolve o crédito');
+    ok(p_ce2.data.status === 'CANCELADO' && p_h2.data.subscription.remaining === 3 && p_h2.data.express_credits === 0, 'cancelar antes da recolha devolve só a viagem');
+    await adminSql(dbUrl, "UPDATE pricing_versions SET status='retired' WHERE id='pricing-test-1'");
+    const noRates = (await api('GET', '/config')).data;
+    const unpriced = await api('POST', '/quotes', {token: cli.token, body: normalTrip});
+    ok(!noRates.pricing_published && !noRates.trip_rates.length && unpriced.status === 503, 'não se inventam preços quando falta o tarifário por viagem');
     const p_qr = await api('POST', '/quotes', { token: pc.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'normal' } });
+    ok(p_qr.status === 200 && p_qr.data.total_cents === 0 && p_qr.data.pricing_version == null, 'subscrição funciona sem tarifa publicada');
+    await adminSql(dbUrl, "UPDATE pricing_versions SET status='published' WHERE id='pricing-test-1'");
     const p_bad1 = await api('POST', '/orders', { token: pc.token, body: { ...orderBody, quote_id: p_qr.data.quote_id, payment_method: 'subscricao', order_kind: 'recolha' }, idem: 'pedido-p003' });
     ok(p_bad1.status === 400, 'recolha exige os dados do estabelecimento');
     const p_or1 = await api('POST', '/orders', { token: pc.token, body: { ...orderBody, quote_id: p_qr.data.quote_id, payment_method: 'subscricao', order_kind: 'recolha', pickup_details: { establishment_type: 'farmacia', establishment_name: 'Farmácia Central', order_ref: 'F-12', paid_confirmed: true } }, idem: 'pedido-p004' });
@@ -432,7 +452,7 @@ async function main() {
     if (!workers) await testarPaySuite({ok,api,BASE,register,adminToken,admin2Token,orderBody,A,B,adminSql,dbUrl,otherCustomer:cli.token});
     if (process.env.E2E_SCREENS !== '0') {
       console.log('Testes de ecrã (browser)');
-      await testarEcras({ ok, api, apiOrigin: `http://127.0.0.1:${PORT}`, cli, winner, adminToken, bike, reviewVehicleId: retry.data.vehicle_id, orderId, ...ids });
+      await testarEcras({ ok, api, pc, apiOrigin: `http://127.0.0.1:${PORT}`, cli, winner, adminToken, bike, reviewVehicleId: retry.data.vehicle_id, orderId, ...ids });
     }
   } catch (e) {
     failures++;

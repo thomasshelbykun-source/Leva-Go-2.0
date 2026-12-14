@@ -120,7 +120,7 @@ export function Track() {
                     ['Distância', km(o.road_distance_m)],
                     ['Modalidade', SERVICE[o.service_type]],
                     ['Agendado para', o.scheduled_at ? dateTime(o.scheduled_at) : 'Assim que possível'],
-                    ['Preço', mt(o.price_cents)],
+                    ['Preço', o.payment_method === 'subscricao' ? 'Incluída no pacote' : mt(o.price_cents)],
                     ['Pagamento', `${PAY_METHOD[o.payment_method] ?? o.payment_method}`],
                     ['Criado em', dateTime(o.created_at)],
                     ...(o.cancel_reason ? ([['Motivo do cancelamento', o.cancel_reason]] as [string, string][]) : []),

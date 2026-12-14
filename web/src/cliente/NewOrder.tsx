@@ -15,14 +15,16 @@ interface Quote {
   road_distance_m: number;
   estimated_duration_s: number;
   route_geometry: { type: string; coordinates: [number, number][] } | null;
-  breakdown: { base_cents: number; distance_cents: number; weight_cents: number; minimum_adjust_cents: number; subscription_discount_cents?: number; express_supplement_cents?: number; plan_unit?: boolean; express_credit?: boolean; total_cents: number };
+  breakdown: { base_cents: number; distance_cents: number; weight_cents: number; minimum_adjust_cents: number; total_cents: number };
   total_cents: number;
   covered_by_subscription: boolean;
   plan_remaining: number;
+  plan_name: string | null;
+  plan_total: number;
   service_available_now: boolean;
   hours_message: string | null;
   expires_at: string;
-  pricing_version: number;
+  pricing_version: number | null;
 }
 
 type Step = 'estabelecimento' | 'locais' | 'detalhes' | 'tipo' | 'confirmar';
@@ -82,7 +84,6 @@ export function NewOrder() {
   const STEPS = recolha ? STEPS_RECOLHA : STEPS_ENVIO;
   const home = useLoad(() => api.get<any>('/home'), []);
   const plan = home.data && !home.data.needs_plan ? home.data.subscription : null;
-  const supplement = home.data?.express_supplement_cents ?? 15000;
   const key = draftKey(me?.id, recolha);
   // O preço tem prazo: um pedido guardado no passo do pagamento volta ao passo do serviço.
   const [draft] = useState(() => readDraft(key));
@@ -163,6 +164,8 @@ export function NewOrder() {
   };
   const maxKg = cfg?.limits?.max_weight_kg ?? 15;
   const weight = Number(d.weight_kg.replace(',', '.'));
+  const included = (type: string) => plan && plan.service_types.includes(type) && weight <= plan.max_weight_kg;
+  const usePlan = step === 'confirmar' ? quote?.covered_by_subscription : included(service);
 
   const loadSlots = async (day: string) => {
     setDate(day);
@@ -210,7 +213,15 @@ export function NewOrder() {
             : {}),
         },
         idem,
-      ),
+      ).catch(error => {
+        if (error.code === 'saldo_alterado' || error.code === 'cotacao_expirada') {
+          setQuote(null);
+          setMethod('');
+          setStep('tipo');
+          void home.reload();
+        }
+        throw error;
+      }),
     );
     if (!o) return;
     dropDraft(key);
@@ -243,7 +254,7 @@ export function NewOrder() {
         {STEPS.map(([k, l], i) => (
           <li key={k} className={k === step ? 'current' : stepIndex > i ? 'done' : ''}>
             <span className="cx-step-n">{i + 1}</span>
-            <span className="cx-step-l">{l}</span>
+            <span className="cx-step-l">{k === 'confirmar' && usePlan ? 'Confirmar' : l}</span>
           </li>
         ))}
       </ol>
@@ -258,7 +269,15 @@ export function NewOrder() {
           </button>
         </Notice>
       )}
-      {cfg && !cfg.pricing_published && <Notice tone="warn">Ainda não existe tabela de preços publicada. Não é possível pedir entregas por agora.</Notice>}
+      {plan && step !== 'confirmar' && (
+        <div className="cx-promo" role="status">
+          <Icon name="box" size={26} />
+          <span className="cx-row-text">
+            <strong>Pacote {plan.plan_name} activo</strong>
+            <small>{plan.remaining} de {plan.total} viagens disponíveis</small>
+          </span>
+        </div>
+      )}
 
       {step === 'estabelecimento' && (
         <Card className="stack">
@@ -453,17 +472,14 @@ export function NewOrder() {
                     Prioridade máxima
                   </small>
                 )}
-                {s === 'expressa' && <em className="cx-service-plus">{plan ? `+ ${mt(supplement)}` : 'Tarifa expressa'}</em>}
+                {home.data && <em className="cx-service-plus">{included(s) ? 'Incluída no pacote' : 'Pagar por viagem'}</em>}
               </span>
               <span className="cx-radio" aria-hidden />
             </button>
           ))}
-          {plan && (
-            <Notice>
-              Será descontada 1 encomenda do teu plano ({plan.remaining} disponíveis).
-              {service === 'expressa' && home.data?.express_credits > 0 && ' Tens um crédito expresso: o suplemento fica pago.'}
-            </Notice>
-          )}
+          {plan && (included(service)
+            ? <Notice>Esta entrega usa 1 viagem do pacote. Não pagas mais nada.</Notice>
+            : <Notice tone="warn">{weight > plan.max_weight_kg ? `O pacote cobre até ${plan.max_weight_kg} kg.` : 'Esta modalidade não faz parte do pacote.'} Se continuares, vais ver o preço por viagem.</Notice>)}
           <Notice>
             <Icon name="info" size={18} /> A previsão inclui a atribuição do estafeta, a recolha e a entrega.
           </Notice>
@@ -480,7 +496,7 @@ export function NewOrder() {
             <Button kind="ghost" onClick={() => setStep('detalhes')}>
               Voltar
             </Button>
-            <button type="button" className="cx-continue cx-continue-inline" disabled={a.busy || (when === 'agendar' && !slot)} onClick={getQuote}>
+            <button type="button" className="cx-continue cx-continue-inline" disabled={a.busy || home.loading || (when === 'agendar' && !slot)} onClick={getQuote}>
               {a.busy ? 'Aguarde…' : 'Continuar'}
             </button>
           </div>
@@ -505,30 +521,26 @@ export function NewOrder() {
               ]}
             />
           </Card>
-          {quote.breakdown.plan_unit ? (
+          {quote.covered_by_subscription ? (
             <Card>
-              <KV
-                items={[
-                  ['Encomendas do plano', `1 (ficam ${Math.max(0, quote.plan_remaining - 1)})`],
-                  ...(service === 'expressa'
-                    ? ([['Suplemento Expressa', quote.breakdown.express_credit ? 'Pago com crédito expresso' : mt(quote.breakdown.express_supplement_cents ?? supplement)]] as [string, string][])
-                    : []),
-                ]}
-              />
-              <div className="row-between">
-                <strong>Total a pagar</strong>
-                <div className="price">{mt(quote.total_cents)}</div>
-              </div>
+              <h3>Incluída no pacote {quote.plan_name}</h3>
+              <KV items={[
+                ['Viagens disponíveis', `${quote.plan_remaining} de ${quote.plan_total}`],
+                ['Este pedido', '1 viagem'],
+                ['Saldo após confirmar', `${quote.plan_remaining - 1} de ${quote.plan_total}`],
+              ]} />
+              <strong>Sem pagamento adicional</strong>
             </Card>
           ) : (
             <Card>
+              <h3>Pagamento por viagem</h3>
+              {quote.plan_remaining > 0 && <Notice tone="warn">Esta viagem não está incluída no pacote {quote.plan_name}. O teu saldo mantém-se.</Notice>}
               <KV
                 items={[
                   ['Taxa base', mt(quote.breakdown.base_cents)],
                   ['Distância', mt(quote.breakdown.distance_cents)],
                   ['Peso', mt(quote.breakdown.weight_cents)],
                   ...(quote.breakdown.minimum_adjust_cents ? ([['Ajuste ao mínimo', mt(quote.breakdown.minimum_adjust_cents)]] as [string, string][]) : []),
-                  ...(quote.covered_by_subscription ? ([['Coberto pela subscrição', `− ${mt(quote.breakdown.subscription_discount_cents)}`]] as [string, string][]) : []),
                 ]}
               />
               <div className="row-between">
