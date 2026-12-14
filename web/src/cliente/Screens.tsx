@@ -105,12 +105,12 @@ function HomeWithPlan({ h }: { h: any }) {
       <Link to="/cliente/planos" className="cx-card cx-balance">
         <span className="cx-row-icon cx-orange"><Icon name="box" size={34} /></span>
         <span className="cx-row-text">
-          <strong>{s.remaining} de {s.total} encomendas</strong>
+          <strong>{s.remaining} de {s.total} viagens disponíveis</strong>
           <small>Válido até: {shortDate(s.period_end)}</small>
         </span>
         <Icon name="chevronRight" size={20} />
       </Link>
-      {h.express_credits > 0 && <small className="cx-note">Tens {h.express_credits} crédito(s) expresso(s).</small>}
+      <small className="cx-note">Cada envio ou recolha incluído usa 1 viagem, sem pagamento adicional.</small>
       <ActiveOrder o={h.active_order} />
       <h3 className="cx-h">O que desejas fazer?</h3>
       <div className="cx-rows">
@@ -132,6 +132,8 @@ function HomeWithPlan({ h }: { h: any }) {
 }
 
 function HomeNoPlan({ h }: { h: any }) {
+  const cfg = useConfig();
+  const rates = cfg?.trip_rates;
   const ended = !!h.subscription;
   return (
     <>
@@ -139,28 +141,43 @@ function HomeNoPlan({ h }: { h: any }) {
         <Avatar name={h.name} />
         <div className="cx-hello-text">
           <h2>Olá, {String(h.name).split(' ')[0]}!</h2>
-          <p>{ended ? `O teu plano ${h.subscription.plan_name} já não tem encomendas disponíveis.` : 'Ainda não tens um plano activo.'}</p>
+          <p>{ended ? `Esgotaste as viagens do pacote ${h.subscription.plan_name}.` : 'Escolhe como queres enviar.'}</p>
         </div>
       </div>
-      <div className="cx-promo">
-        <Icon name="tag" size={30} />
-        <span>Escolhe um plano e começa a enviar encomendas com a LevaGo.</span>
-      </div>
       <ActiveOrder o={h.active_order} />
-      <PlanGrid plans={h.plans} recommended={h.recommended_plan_id} supplement={h.express_supplement_cents} />
+      <Link className="cx-promo" to="/cliente/planos">
+        <Icon name="tag" size={28} />
+        <span className="cx-row-text"><strong>Ver pacotes</strong><small>Paga uma vez e usa as viagens incluídas.</small></span>
+        <Icon name="chevronRight" size={18} />
+      </Link>
+      <h3 className="cx-h">Pagar por viagem</h3>
+      <div className="cx-rows">
+        <ActionRow to="/cliente/nova" icon="boxSend" title="Enviar encomenda" sub="Vê o preço antes de confirmar" primary />
+        <ActionRow to="/cliente/nova?tipo=recolha" icon="bag" title="Pedir recolha" sub="Restaurante, farmácia ou loja" />
+        {cfg?.pricing_published === false && <Notice tone="warn">O tarifário por viagem ainda não está disponível.</Notice>}
+        {!!rates?.length && (
+          <details className="cx-card cx-rates">
+            <summary>Tarifas por viagem</summary>
+            {rates.map(r => <div key={r.service_type}>
+              <strong>{SERVICE[r.service_type]}</strong>
+              <span>Base de {mt(r.base_cents)} + {mt(r.per_km_cents)}/km</span>
+              <span>{mt(r.per_kg_cents)} por kg adicional · Mínimo de {mt(r.min_total_cents)}</span>
+            </div>)}
+            <small>O primeiro kg está incluído. O peso adicional é arredondado para cima.</small>
+          </details>
+        )}
+      </div>
+      <PlanGrid plans={h.plans} recommended={h.recommended_plan_id} />
       <div className="cx-tiles">
         <ShortcutTile to={h.active_order ? `/cliente/encomendas/${h.active_order.id}` : '/cliente/encomendas'} icon="truck" label="Acompanhar entrega" />
         <ShortcutTile to="/cliente/apoio" icon="help" label="Preciso de ajuda" />
       </div>
-      <Link to="/cliente/nova" className="cx-textlink">
-        Enviar sem plano (pagar por entrega)
-      </Link>
     </>
   );
 }
 
 /** Grelha de planos publicada pelo Admin. «Contratar» cria a subscrição e abre o pagamento. */
-export function PlanGrid({ plans, recommended, supplement }: { plans: any[]; recommended?: string; supplement?: number }) {
+export function PlanGrid({ plans, recommended }: { plans: any[]; recommended?: string }) {
   const { api, me } = useSession();
   const nav = useNavigate();
   const a = useAction();
@@ -180,7 +197,8 @@ export function PlanGrid({ plans, recommended, supplement }: { plans: any[]; rec
             </span>
             {p.description && <small>{p.description}</small>}
             <span className="cx-plan-price">{mt(p.price_cents)}</span>
-            <span className="cx-plan-qty">{p.deliveries_included} encomendas</span>
+            <span className="cx-plan-qty">{p.deliveries_included} {p.deliveries_included === 1 ? 'viagem' : 'viagens'}</span>
+            {!!p.service_types?.length && <small>{p.service_types.map((v: string) => SERVICE[v]).join(' e ')}{p.max_weight_kg ? ` até ${p.max_weight_kg} kg` : ''}</small>}
             <span className="cx-plan-days">Válido por {p.period_days} dias</span>
             <button
               type="button"
@@ -206,7 +224,7 @@ export function PlanGrid({ plans, recommended, supplement }: { plans: any[]; rec
           </div>
         ))}
       </div>
-      <small className="cx-note center">Normal: sem custo adicional. Expressa: +{mt(supplement ?? 15000)} por encomenda.</small>
+      <small className="cx-note center">Cada entrega incluída usa 1 viagem do pacote, sem custo adicional.</small>
       <ErrorBox error={a.error} />
     </div>
   );
@@ -245,7 +263,7 @@ export function Orders() {
                   <small className="ellipsis">{o.order_kind === 'recolha' ? 'Recolha' : 'Envio'} → {o.dropoff?.text}</small>
                   <div className="row-between small">
                     <span>{dateTime(o.created_at)}</span>
-                    <span>{mt(o.price_cents)}</span>
+                    <span>{o.payment_method === 'subscricao' ? 'Incluída no pacote' : mt(o.price_cents)}</span>
                   </div>
                 </Card>
               ))}
@@ -276,10 +294,10 @@ export function Plans() {
           <div className="stack">
             {d.active && (
               <Card>
-                <h3>Plano {d.active.plan_name} {d.active.remaining > 0 ? '(activo)' : '(sem encomendas)'}</h3>
+                <h3>Plano {d.active.plan_name} {d.active.remaining > 0 ? '(activo)' : '(sem viagens)'}</h3>
                 <KV
                   items={[
-                    ['Encomendas disponíveis', `${d.active.remaining} de ${d.active.total}`],
+                    ['Viagens disponíveis', `${d.active.remaining} de ${d.active.total}`],
                     ['Válida até', dateTime(d.active.period_end)],
                     ['Modalidades', d.active.service_types.map((s: string) => SERVICE[s]).join(', ')],
                     ['Peso máximo', `${d.active.max_weight_kg} kg`],
@@ -288,7 +306,7 @@ export function Plans() {
                 />
               </Card>
             )}
-            {(!d.active || d.active.remaining <= 0) && <PlanGrid plans={d.plans} recommended={d.recommended_plan_id} supplement={d.express_supplement_cents} />}
+            {(!d.active || d.active.remaining <= 0) && <PlanGrid plans={d.plans} recommended={d.recommended_plan_id} />}
           </div>
         )}
       </Loaded>

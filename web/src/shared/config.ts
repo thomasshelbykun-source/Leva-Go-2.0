@@ -10,6 +10,7 @@ export interface PublicConfig {
   app?: { android_release_build?: number };
   payment_methods: { paysuite: boolean; mpesa: boolean; emola: boolean; sandbox: boolean; na_entrega: boolean };
   pricing_published: boolean;
+  trip_rates?: { service_type: 'normal' | 'expressa'; base_cents: number; per_km_cents: number; per_kg_cents: number; min_total_cents: number }[];
   limits?: { max_weight_kg: number; max_road_distance_m: number };
   company?: { name?: string; support_phone?: string; support_email?: string };
   [k: string]: unknown;

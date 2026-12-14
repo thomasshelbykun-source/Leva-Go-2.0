@@ -7,7 +7,7 @@ import { all, bad, conflict, files, forbidden, getSetting, need, normalizePhone,
 import { checkRoadDistance, pointInPolygon, priceFor, STATUS_LABELS, vehicleCanCarry, type LonLat, type OrderStatus, type PricingRule } from '../lib/domain.js';
 import { custodyStmt, MAX_PHOTOS } from '../lib/custody.js';
 import { applyPaymentEvent } from './payments.js';
-import { actorRole, auditStmt, guardedBatch, notifyStmt, requireRole, transition, type OrderRow } from '../lib/services.js';
+import { actorRole, auditStmt, guardedBatch, publishedRates, notifyStmt, requireRole, transition, type OrderRow } from '../lib/services.js';
 
 const r = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -32,20 +32,21 @@ const csv = (rows: Record<string, unknown>[]) => {
 const maskPhone = (p: string) => (p ? `${p.slice(0, 7)}•••${p.slice(-2)}` : '');
 
 // ------------------------------------------------------------------ 02 Dashboard
-async function operationalAlerts(db: Db) {
+async function operationalAlerts(env: Env) {
+  const db = env.DB;
   const [waiting, failed, refunds, slaLate, pricing] = await Promise.all([
       one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM orders WHERE status = 'PENDENTE_ATRIBUICAO' AND (scheduled_at IS NULL OR scheduled_at <= ?) AND created_at < ?", nowIso(), new Date(Date.now() - 15 * 60_000).toISOString()),
       one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM orders WHERE status = 'FALHA_ENTREGA'"),
       one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM refunds WHERE status = 'requested'"),
       one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM support_tickets WHERE status IN ('aberto','em_curso') AND sla_due_at < ?", nowIso()),
-      one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM pricing_versions WHERE status = 'published'"),
+      publishedRates(env),
   ]);
   const list: { level: string; text: string; link: string }[] = [];
   if (waiting?.n) list.push({ level: 'warning', text: `${waiting.n} pedido(s) há mais de 15 min sem estafeta`, link: '/admin/encomendas?status=PENDENTE_ATRIBUICAO' });
   if (failed?.n) list.push({ level: 'critical', text: `${failed.n} entrega(s) com falha por resolver`, link: '/admin/encomendas?status=FALHA_ENTREGA' });
   if (refunds?.n) list.push({ level: 'warning', text: `${refunds.n} reembolso(s) à espera de aprovação`, link: '/admin/pagamentos' });
   if (slaLate?.n) list.push({ level: 'warning', text: `${slaLate.n} caso(s) de apoio fora do prazo`, link: '/admin/suporte' });
-  if (!pricing?.n) list.push({ level: 'critical', text: 'Sem tabela de preços publicada: não é possível cotar.', link: '/admin/tarifas' });
+  if (!pricing.rules.length) list.push({ level: 'critical', text: 'Publique o tarifário para activar os pedidos por viagem. Os pacotes continuam disponíveis.', link: '/admin/tarifas' });
   return list;
 }
 
@@ -66,7 +67,7 @@ r.get('/dispatch', async (c) => {
       FROM orders WHERE status IN ('PENDENTE_ATRIBUICAO',${active})
       ORDER BY CASE WHEN status='PENDENTE_ATRIBUICAO' THEN 0 ELSE 1 END,
         CASE WHEN status='PENDENTE_ATRIBUICAO' THEN COALESCE(scheduled_at,created_at) END, updated_at DESC, id LIMIT 6`),
-    operationalAlerts(db),
+    operationalAlerts(c.env),
   ]);
   return c.json({ totals, items, alerts });
 });
@@ -100,7 +101,7 @@ r.get('/dashboard', async (c) => {
          FROM orders WHERE created_at BETWEEN ? AND ? GROUP BY day ORDER BY day`,
       ...range,
     ),
-    operationalAlerts(db),
+    operationalAlerts(c.env),
   ]);
   const list = alerts;
   if (couriers?.pending) list.push({ level: 'info', text: `${couriers.pending} candidatura(s) de estafeta por rever`, link: '/admin/estafetas' });
@@ -975,7 +976,7 @@ r.put('/settings/:key', async (c) => {
   const key = c.req.param('key');
   if (!EDITABLE_SETTINGS.includes(key)) throw notFound();
   const b = need<{ value: Record<string, unknown>; reason?: string }>(await c.req.json(), { value: (x) => (x && typeof x === 'object' && !Array.isArray(x) ? null : 'Valor inválido.'), ...reasonRule });
-  if (key === 'plans' && b.value.express_supplement_cents !== undefined && v.int(0, 100000000)(b.value.express_supplement_cents)) throw bad('suplemento', 'Indique um suplemento válido em centavos.');
+  if (key === 'plans') b.value.express_supplement_cents = 0;
   if (key === 'custody') {
     const rules = { pickup_code_required: v.bool(), seal_required: v.bool(), declaration_version: v.str(1, 100),
       pickup_photos_min: v.int(0, MAX_PHOTOS), dropoff_photos_min: v.int(0, MAX_PHOTOS), otp_risk_threshold: v.int(1, 100),

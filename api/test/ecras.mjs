@@ -101,9 +101,9 @@ export async function testarEcras(ctx) {
   const tokens = { cliente: cli.token, estafeta: winner.token, admin: adminToken };
 
   /** Abre um ecrã com sessão iniciada e devolve a página aberta. */
-  async function open(app, path) {
+  async function open(app, path, token = tokens[app]) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
-    await context.addInitScript(([k, t]) => localStorage.setItem(k, t), [`levago.${app}.token`, tokens[app]]);
+    await context.addInitScript(([k, t]) => localStorage.setItem(k, t), [`levago.${app}.token`, token]);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -277,7 +277,15 @@ export async function testarEcras(ctx) {
     }
 
     console.log('Ecrãs do Cliente');
-    await screen('cliente', '/cliente', 'Início', 'Início');
+    await screen('cliente', '/cliente', ['Início','Pagar por viagem','Tarifas por viagem','Enviar encomenda','Pedir recolha'], 'Início sem saldo');
+    {
+      const { page, context } = await open('cliente', '/cliente');
+      await page.getByText('Tarifas por viagem', { exact: true }).click();
+      const rates = await page.locator('details.cx-rates').innerText();
+      ok(rates.includes('Normal') && rates.includes('Expressa') && rates.includes('/km') && rates.includes('Mínimo'), 'tarifas por viagem disponíveis ao cliente');
+      if (process.env.E2E_SHOTS) await page.screenshot({path: join(process.env.E2E_SHOTS, 'home-avulso.png'), fullPage:true});
+      await context.close();
+    }
     await screen('cliente', '/cliente/encomendas', 'Pedidos', 'Pedidos');
     await screen('cliente', `/cliente/encomendas/${orderId}`, 'Entregue', 'Acompanhar pedido');
     await screen('cliente', `/cliente/encomendas/${orderId}/comprovativo`, 'Comprovativo', 'Comprovativo');
@@ -293,11 +301,11 @@ export async function testarEcras(ctx) {
     console.log('Pagamento do plano (antes aparecia em branco)');
     await screen('cliente', `/cliente/pagar-plano/${subscriptionId}`, ['Pagamento', 'Plano '], 'Pagamento do plano');
 
-    console.log('Nova encomenda por bairros (Locais, Encomenda, Serviço, Pagamento)');
-    {
-      const { page, errors, context } = await open('cliente', '/cliente/nova');
-      // E2E_SHOTS=<pasta> guarda uma foto de cada passo, para comparar com o desenho.
-      const shot = async (n) => process.env.E2E_SHOTS && page.screenshot({ path: join(process.env.E2E_SHOTS, `nova-${n}.png`), fullPage: true });
+    console.log('Nova encomenda por bairros, com e sem pacote');
+    for (const covered of [false, true]) {
+      const { page, errors, context } = await open('cliente', covered ? '/cliente/nova?app=android' : '/cliente/nova', covered ? ctx.pc.token : cli.token);
+      const shot = async (n) => process.env.E2E_SHOTS && page.screenshot({ path: join(process.env.E2E_SHOTS, `nova-${covered ? 'pacote-' : ''}${n}.png`), fullPage: true });
+      if (covered) ok(await page.getByText('2 de 3 viagens disponíveis').isVisible(), 'Android mostra o saldo do pacote ao escolher os locais');
       await shot('1-locais');
       const fields = page.getByPlaceholder('Escreve o nome do bairro');
       await fields.nth(0).fill('icid');
@@ -319,6 +327,7 @@ export async function testarEcras(ctx) {
       await cont2.click();
       ok(await page.getByText('Quando desejas a entrega?').isVisible() && await page.getByText('Tipo de entrega').isVisible(), 'Serviço: mostra quando e tipo de entrega');
       ok(await page.getByText('A previsão inclui a atribuição do estafeta').isVisible(), 'Serviço: mostra a nota da previsão');
+      if (covered) await page.getByRole('button', {name: /Expressa/}).click();
       await shot('3-servico');
       await page.getByRole('button', { name: 'Continuar' }).click();
       await page.getByText('Resumo').waitFor({ timeout: 15000 });
@@ -327,13 +336,23 @@ export async function testarEcras(ctx) {
       ok(body.includes('Icídua') && body.includes('Coalane'), 'Pagamento: resumo mostra os dois bairros');
       const confirmBtn = page.getByRole('button', { name: /Confirmar/ });
       const radios = page.locator('input[name="metodo"]');
+      if (covered) {
+        ok((await radios.count()) === 0 && body.includes('Sem pagamento adicional') && body.includes('1 de 3') && body.includes('Expressa') && !body.includes('Suplemento'), 'Expressa incluída mostra o saldo previsto sem pedir pagamento');
+      } else {
+        ok((await radios.count()) > 0 && body.includes('Pagamento por viagem') && body.includes('Total a pagar'), 'sem saldo vê o preço e escolhe como pagar');
+      }
       ok((await radios.count()) < 2 || (await confirmBtn.isDisabled()), 'Pagamento: com vários métodos, Confirmar espera pela escolha');
       if ((await radios.count()) > 0) await radios.last().check();
       ok(await confirmBtn.isEnabled(), 'Pagamento: Confirmar fica activo depois de escolher o método');
       await confirmBtn.click();
       await page.waitForURL(/\/cliente\/(pagar|encomendas)\//, { timeout: 15000 }).catch(() => {});
       await page.waitForLoadState('networkidle');
-      ok(/\/cliente\/(pagar|encomendas)\//.test(page.url()), 'Confirmar cria o pedido e abre o pagamento');
+      if (covered) {
+        const home = (await api('GET', '/home', {token:ctx.pc.token})).data;
+        ok(page.url().includes('/cliente/encomendas/') && home.subscription.remaining === 1, 'vai directo para a encomenda e desconta só uma viagem');
+      } else {
+        ok(page.url().includes('/cliente/pagar/'), 'pedido avulso abre pagamento');
+      }
       ok((await page.locator('body').innerText()).trim().length > 40 && errors.length === 0, 'página seguinte não fica em branco');
       await context.close();
     }

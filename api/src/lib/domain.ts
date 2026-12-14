@@ -142,12 +142,9 @@ export interface PriceBreakdown {
   weight_cents: number;
   minimum_adjust_cents: number;
   subscription_discount_cents: number;
-  /** Suplemento fixo da Expressa quando o pedido usa uma unidade do plano. */
-  express_supplement_cents?: number;
-  /** O pedido desconta 1 encomenda do plano. */
+  /** O pedido desconta 1 viagem deste período de subscrição. */
   plan_unit?: boolean;
-  /** O suplemento Expressa é pago com um crédito expresso. */
-  express_credit?: boolean;
+  entitlement_id?: string;
   total_cents: number;
 }
 

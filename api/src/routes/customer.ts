@@ -12,9 +12,9 @@ import {
 import { hashPassword, orderCode, randomDigits, sha256, verifyPassword } from '../lib/crypto.js';
 import {
   bairroCentre, checkRoadDistance, checkWeight, coverageFor, customerCanCancel, fitsBusinessHours, priceFor, slotsForDay, STATUS_LABELS,
-  type OrderStatus, type PriceBreakdown, type PricingRule,
+  type OrderStatus, type PriceBreakdown,
 } from '../lib/domain.js';
-import { guardedBatch, loadHours, loadZones, notifyStmt, rateLimit, requireRole, transition, type OrderRow } from '../lib/services.js';
+import { guardedBatch, publishedRates, loadHours, loadZones, notifyStmt, rateLimit, requireRole, transition, type OrderRow } from '../lib/services.js';
 
 const r = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -96,18 +96,18 @@ r.get('/home', async (c) => {
     one<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL', u.id),
     activeSubscription(db, u.id),
     one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM express_credits WHERE customer_id = ? AND status = 'available'", u.id),
-    getSetting(db, 'plans', { express_supplement_cents: 15000, recommended_plan_id: 'plano-plus' }),
+    getSetting(db, 'plans', { recommended_plan_id: 'plano-plus' }),
   ]);
   // Cliente novo ou sem saldo: a página inicial mostra os planos publicados (editados pelo Admin).
   const needsPlan = !sub || sub.remaining <= 0;
   const plans = needsPlan
-    ? (await all(c.env.DB, "SELECT id, name, description, price_cents, period_days, deliveries_included, service_types FROM subscription_plans WHERE status = 'published' ORDER BY price_cents"))
+    ? (await all(c.env.DB, "SELECT id, name, description, price_cents, period_days, deliveries_included, max_weight_kg, service_types FROM subscription_plans WHERE status = 'published' ORDER BY price_cents"))
         .map((p) => ({ ...p, service_types: parseJson(p.service_types, []) }))
     : [];
   return c.json({
     name: u.name, active_order: active, unread_notifications: unread?.n ?? 0, subscription: sub,
     needs_plan: needsPlan, plans, express_credits: credits?.n ?? 0,
-    express_supplement_cents: cfg.express_supplement_cents, recommended_plan_id: cfg.recommended_plan_id ?? 'plano-plus',
+    express_supplement_cents: 0, recommended_plan_id: cfg.recommended_plan_id ?? 'plano-plus',
   });
 });
 
@@ -203,31 +203,22 @@ r.post('/quotes', async (c) => {
   if (b.scheduled_at && start.getTime() < Date.now()) throw bad('data_passada', 'Não é possível agendar no passado.');
   const hoursCheck = fitsBusinessHours(start, Math.ceil(route.duration_s / 60) + 20, await loadHours(c.env.DB));
 
-  const pv = await one<{ id: string; version: number }>(c.env.DB, "SELECT id, version FROM pricing_versions WHERE status = 'published' ORDER BY version DESC LIMIT 1");
-  if (!pv) throw new ApiError(503, 'sem_tarifa', 'Ainda não existe tabela de preços publicada. Não é possível cobrar.');
-  const rule = await one<PricingRule>(c.env.DB, 'SELECT * FROM pricing_rules WHERE pricing_version_id = ? AND service_type = ?', pv.id, b.service_type);
-  if (!rule) throw new ApiError(503, 'sem_tarifa', 'Não existe tarifa para esta modalidade.');
-  const breakdown = priceFor(rule, route.distance_m, b.weight_kg);
-
-  // Plano activo com saldo: desconta 1 encomenda. Normal fica sem custo; Expressa paga só o suplemento fixo,
-  // salvo se o cliente tiver um crédito expresso disponível.
-  const sub = await activeSubscription(c.env.DB, u.id);
-  const covered = !!sub && sub.remaining > 0 && sub.service_types.includes(b.service_type) && b.weight_kg <= sub.max_weight_kg;
-  if (!covered && c.env.ENVIRONMENT === 'production' && pv.id === 'pricing-test-1') {
-    throw new ApiError(503, 'sem_tarifa', 'As entregas fora do pacote aguardam a publicação da tarifa comercial.');
+  const [pv, sub] = await Promise.all([publishedRates(c.env), activeSubscription(c.env.DB, u.id)]);
+  const covered = coversTrip(sub, b.service_type, b.weight_kg);
+  const rule = pv.rules.find(r => r.service_type === b.service_type);
+  if (!covered && !rule) {
+    throw new ApiError(503, 'sem_tarifa', 'Ainda não há tarifa publicada para esta viagem fora do pacote.');
   }
-  let creditAvailable = false;
+  // Um pacote pago continua a funcionar mesmo antes da publicação do tarifário avulso.
+  const breakdown: PriceBreakdown = rule ? priceFor(rule, route.distance_m, b.weight_kg) : {
+    base_cents: 0, distance_cents: 0, weight_cents: 0, minimum_adjust_cents: 0,
+    subscription_discount_cents: 0, total_cents: 0,
+  };
   if (covered) {
     breakdown.subscription_discount_cents = breakdown.total_cents;
     breakdown.plan_unit = true;
+    breakdown.entitlement_id = sub.entitlement_id;
     breakdown.total_cents = 0;
-    if (b.service_type === 'expressa') {
-      creditAvailable = !!(await one(c.env.DB, "SELECT id FROM express_credits WHERE customer_id = ? AND status = 'available' LIMIT 1", u.id));
-      const plans = await getSetting(c.env.DB, 'plans', { express_supplement_cents: 15000 });
-      breakdown.express_supplement_cents = plans.express_supplement_cents;
-      if (creditAvailable) breakdown.express_credit = true;
-      else breakdown.total_cents = plans.express_supplement_cents;
-    }
   }
 
   const id = uuid();
@@ -254,8 +245,10 @@ r.post('/quotes', async (c) => {
     currency: 'MZN',
     pricing_version: pv.version,
     covered_by_subscription: covered,
-    plan_remaining: sub ? sub.remaining : 0,
-    express_credit_used: creditAvailable && covered,
+    plan_remaining: sub?.remaining ?? 0,
+    plan_name: sub?.plan_name ?? null,
+    plan_total: sub?.total ?? 0,
+    express_credit_used: false,
     service_available_now: hoursCheck.ok,
     hours_message: hoursCheck.ok ? null : hoursCheck.reason,
     expires_at: expires,
@@ -332,28 +325,26 @@ r.post('/orders', async (c) => {
     if ((n?.n ?? 0) >= cfg.capacity_per_slot) throw conflict('janela_cheia', 'Esta janela horária já está cheia. Escolha outra.');
   }
 
-  const pay = await getSetting(c.env.DB, 'payments', PAY_DEFAULTS);
+  const [pay, sub] = await Promise.all([
+    getSetting(c.env.DB, 'payments', PAY_DEFAULTS), activeSubscription(c.env.DB, u.id),
+  ]);
   let status: OrderStatus;
   let paymentStatus: string;
   const extra: Stmt[] = [];
   const orderId = uuid();
 
   const qb = parseJson<PriceBreakdown>(q.breakdown, {} as PriceBreakdown);
-  let creditId: string | null = null;
-  if (qb.plan_unit) {
-    // Desconta 1 encomenda do plano (mesmo na Expressa, que paga à parte só o suplemento).
-    const sub = await activeSubscription(c.env.DB, u.id);
-    if (!sub || sub.remaining <= 0) throw bad('sem_beneficio', 'O teu plano já não tem encomendas disponíveis. Peça nova cotação.');
+  const covered = coversTrip(sub, q.service_type, q.weight_kg);
+  const changed = () => conflict('saldo_alterado', 'O saldo do pacote mudou. Revê o resumo antes de confirmar.');
+  // Não converter uma viagem incluída em cobrança nem cobrar uma cotação anterior à activação.
+  if (covered !== !!qb.plan_unit || (covered && (q.total_cents !== 0 || qb.entitlement_id !== sub.entitlement_id))) {
+    throw changed();
+  }
+  if (covered) {
     extra.push(
       c.env.DB.prepare('UPDATE subscription_entitlements SET deliveries_used = deliveries_used + 1 WHERE id = ? AND deliveries_used < deliveries_total').bind(sub.entitlement_id),
       c.env.DB.prepare('INSERT INTO entitlement_usages (order_id, entitlement_id) VALUES (?,?)').bind(orderId, sub.entitlement_id),
     );
-    if (qb.express_credit) {
-      const cr = await one<{ id: string }>(c.env.DB, "SELECT id FROM express_credits WHERE customer_id = ? AND status = 'available' ORDER BY created_at LIMIT 1", u.id);
-      if (!cr) throw bad('sem_credito', 'O crédito expresso já foi usado. Peça nova cotação.');
-      creditId = cr.id;
-      extra.push(c.env.DB.prepare("UPDATE express_credits SET status = 'used', used_order_id = ?, updated_at = ? WHERE id = ? AND status = 'available'").bind(orderId, nowIso(), cr.id));
-    }
   }
 
   if (q.total_cents === 0) {
@@ -381,12 +372,21 @@ r.post('/orders', async (c) => {
   // Código de recolha: o remetente dá-o ao estafeta para confirmar a passagem da encomenda. Só o hash fica guardado.
   const pickupCode = custody.pickup_code_required ? newPickupCode() : null;
   const code = orderCode();
+  // Bloquear o saldo durante a criação e o débito. Ao aguardar outra confirmação,
+  // o Postgres volta a testar a disponibilidade da última viagem sob o bloqueio.
+  const balanceGuard = covered ? `AND EXISTS (
+    SELECT 1 FROM subscription_entitlements e JOIN subscriptions s ON s.id=e.subscription_id
+     WHERE e.id=? AND s.customer_id=? AND s.status='active' AND s.current_period_end>now_iso()
+       AND s.current_period_start=e.period_start AND e.deliveries_used<e.deliveries_total
+     FOR UPDATE OF s, e)` : '';
   const insert = c.env.DB.prepare(
     `INSERT INTO orders (id, code, customer_id, quote_id, idempotency_key, pickup_snapshot, dropoff_snapshot, recipient_name, recipient_phone,
        category, description, notes, weight_kg, service_type, road_distance_m, price_cents, pricing_snapshot, payment_method, payment_status, status,
        scheduled_at, delivery_code_hash, order_kind, pickup_details, express_supplement_cents, used_express_credit_id,
        quantity, declared_value_cents, fragile, declaration_accepted_at, declaration_version, pickup_code_hash)
-     SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM quotes WHERE id = ? AND used_at IS NOT NULL)`,
+     SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (
+       SELECT 1 FROM quotes WHERE id=? AND used_at IS NULL AND expires_at>now_iso() FOR UPDATE)
+       ${balanceGuard} ON CONFLICT DO NOTHING`,
   ).bind(
     orderId, code, u.id, q.id, idem,
     JSON.stringify({ text: q.pickup_text, lat: q.pickup_lat, lon: q.pickup_lon, contact: b.pickup_contact ?? null }),
@@ -394,9 +394,9 @@ r.post('/orders', async (c) => {
     b.recipient_name, normalizePhone(b.recipient_phone), b.category, b.description, b.notes ?? null, q.weight_kg, q.service_type,
     q.road_distance_m, q.total_cents, q.breakdown, q.total_cents === 0 ? 'subscricao' : b.payment_method,
     paymentStatus, status, q.scheduled_at, await sha256(`${orderId}:${deliveryCode}`),
-    kind, b.pickup_details ? JSON.stringify(b.pickup_details) : null, qb.plan_unit && !qb.express_credit ? (qb.express_supplement_cents ?? 0) : 0, creditId,
+    kind, b.pickup_details ? JSON.stringify(b.pickup_details) : null, 0, null,
     b.quantity ?? 1, declaredCents, !!b.fragile, nowIso(), custody.declaration_version, pickupCode ? await sha256(`${orderId}:recolha:${pickupCode}`) : null,
-    q.id,
+    q.id, ...(covered ? [sub.entitlement_id, u.id] : []),
   );
   const ok = await guardedBatch(c.env.DB, insert, [
     c.env.DB.prepare('UPDATE quotes SET used_at = ? WHERE id = ?').bind(nowIso(), q.id),
@@ -404,7 +404,12 @@ r.post('/orders', async (c) => {
     ...extra,
     notifyStmt(c.env.DB, u.id, `order:${orderId}:created`, 'encomenda', `${code}: pedido criado`, `Código de entrega: ${deliveryCode}. Partilhe-o só com quem recebe; o estafeta pede-o no momento da entrega.${pickupCode ? ` Código de recolha: ${pickupCode}. Dê-o ao estafeta quando ele levar a encomenda.` : ''}`, orderId),
   ]);
-  if (!ok) throw conflict('cotacao_usada', 'Esta cotação já foi usada. Peça uma nova.');
+  if (!ok) {
+    const replay = await one<{ id: string }>(c.env.DB, 'SELECT id FROM orders WHERE customer_id=? AND idempotency_key=?', u.id, idem);
+    if (replay) return c.json(await orderDetail(c.env.DB, replay.id, u.id), 200);
+    if (covered) throw changed();
+    throw conflict('cotacao_usada', 'Esta cotação já foi usada ou expirou. Peça uma nova.');
+  }
   // O código de entrega é mostrado uma vez ao cliente e fica guardado só como hash.
   return c.json({ ...(await orderDetail(c.env.DB, orderId, u.id)), delivery_code: deliveryCode, pickup_code: pickupCode }, 201);
 });
@@ -423,7 +428,7 @@ r.get('/orders', async (c) => {
   };
   const rows = await all(
     c.env.DB,
-    `SELECT id, code, status, price_cents, service_type, created_at, scheduled_at, dropoff_snapshot, pickup_snapshot, order_kind
+    `SELECT id, code, status, price_cents, payment_method, service_type, created_at, scheduled_at, dropoff_snapshot, pickup_snapshot, order_kind
        FROM orders WHERE customer_id = ? ${where[filter] ?? ''} ORDER BY created_at DESC LIMIT 20 OFFSET ?`,
     u.id,
     (page - 1) * 20,
@@ -678,7 +683,7 @@ r.post('/payments/intents', async (c) => {
   if (b.order_id) {
     const o = await one<OrderRow>(c.env.DB, "SELECT * FROM orders WHERE id = ? AND customer_id = ?", b.order_id, u.id);
     if (!o) throw notFound();
-    if (o.status !== 'AGUARDA_PAGAMENTO') throw conflict('pagamento_desnecessario', 'Este pedido já não aguarda pagamento.');
+    if (o.status !== 'AGUARDA_PAGAMENTO' || o.price_cents <= 0 || o.payment_method === 'subscricao') throw conflict('pagamento_desnecessario', 'Este pedido já não aguarda pagamento.');
     // Evita dupla cobrança: só uma tentativa pendente ou paga por pedido.
     const open = await one(c.env.DB, "SELECT id FROM payment_intents WHERE order_id = ? AND status IN ('pending','succeeded')", o.id);
     if (open) throw conflict('pagamento_em_curso', 'Já existe um pagamento em curso para este pedido. Aguarde a confirmação.');
@@ -763,14 +768,19 @@ r.post('/payments/intents/:id/manual-reference', async (c) => {
 });
 
 // ------------------------------------------------------------------ Subscrições
+type ActivePlan = NonNullable<Awaited<ReturnType<typeof activeSubscription>>>;
+function coversTrip(sub: ActivePlan | null, service: string, weight: number): sub is ActivePlan {
+  return !!sub && sub.remaining > 0 && sub.service_types.includes(service) && weight <= sub.max_weight_kg;
+}
+
 async function activeSubscription(db: Db, customerId: string) {
   const s = await one<{ id: string; plan_snapshot: string; current_period_end: string; auto_renew: number; entitlement_id: string; total: number; used: number }>(
     db,
     `SELECT s.id, s.plan_snapshot, s.current_period_end, s.auto_renew, e.id AS entitlement_id, e.deliveries_total AS total, e.deliveries_used AS used
        FROM subscriptions s JOIN subscription_entitlements e ON e.subscription_id = s.id AND e.period_start = s.current_period_start
-      WHERE s.customer_id = ? AND s.status = 'active' AND s.current_period_end > ? LIMIT 1`,
+      WHERE s.customer_id = ? AND s.status = 'active' AND s.current_period_start <= now_iso() AND s.current_period_end > now_iso()
+      ORDER BY (e.deliveries_used < e.deliveries_total) DESC, s.current_period_end LIMIT 1`,
     customerId,
-    nowIso(),
   );
   if (!s) return null;
   const plan = parseJson<{ name: string; service_types: string[]; max_weight_kg: number }>(s.plan_snapshot, { name: '', service_types: [], max_weight_kg: 15 });
@@ -787,12 +797,12 @@ r.get('/plans', async (c) => {
     all(c.env.DB, "SELECT id, name, description, price_cents, period_days, deliveries_included, max_weight_kg, service_types FROM subscription_plans WHERE status = 'published' ORDER BY price_cents"),
     all(c.env.DB, 'SELECT id, plan_id, status, plan_snapshot, current_period_end, auto_renew, created_at FROM subscriptions WHERE customer_id = ? ORDER BY created_at DESC LIMIT 10', u.id),
     activeSubscription(c.env.DB, u.id),
-    getSetting(c.env.DB, 'plans', { express_supplement_cents: 15000, recommended_plan_id: 'plano-plus' }),
+    getSetting(c.env.DB, 'plans', { recommended_plan_id: 'plano-plus' }),
   ]);
   return c.json({
     plans: plans.map((p) => ({ ...p, service_types: parseJson(p.service_types, []) })),
     active,
-    express_supplement_cents: cfg.express_supplement_cents, recommended_plan_id: cfg.recommended_plan_id,
+    express_supplement_cents: 0, recommended_plan_id: cfg.recommended_plan_id,
     history: subs.map((s) => ({ ...s, plan_snapshot: parseJson(s.plan_snapshot, {}) })),
   });
 });

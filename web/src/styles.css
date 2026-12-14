@@ -625,7 +625,10 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem;
 .cx-tile strong { font-size: 0.98rem; font-weight: 600; color: var(--navy); line-height: 1.2; }
 :root[data-theme='dark'] .cx-tile strong { color: var(--text); }
 .cx-tile-accent .icon { color: var(--orange); }
-.cx-promo { display: flex; align-items: center; gap: 0.8rem; padding: 0.85rem 1rem; border-radius: 16px; background: #fdf0de; color: #3d2a12; font-size: 0.95rem; line-height: 1.35; }
+.cx-promo { text-decoration: none; display: flex; align-items: center; gap: 0.8rem; padding: 0.85rem 1rem; border-radius: 16px; background: #fdf0de; color: #3d2a12; font-size: 0.95rem; line-height: 1.35; }
+.cx-rates summary { cursor: pointer; font-weight: 600; }
+.cx-rates > div { display: grid; gap: 0.2rem; margin: 0.8rem 0; font-size: 0.9rem; }
+.cx-rates small { color: var(--muted); }
 .cx-promo .icon { color: var(--orange); flex: none; }
 :root[data-theme='dark'] .cx-promo { background: #3d2a0a; color: #fde7c6; }
 .cx-note { color: var(--muted); font-size: 0.8rem; }

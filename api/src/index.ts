@@ -3,7 +3,7 @@ import { cors } from 'hono/cors';
 import { all, ApiError, getSetting, nowIso, one, parseJson, run, type Env, type Vars } from './lib/core.js';
 import { getDb, isNeonUrl, openDb, openHttpDb } from './lib/db.js';
 import { fitsBusinessHours, type OrderStatus } from './lib/domain.js';
-import { envFlags, loadHours, loadSession, notifyStmt, transition, type OrderRow } from './lib/services.js';
+import { envFlags, publishedRates, loadHours, loadSession, notifyStmt, transition, type OrderRow } from './lib/services.js';
 import admin from './routes/admin.js';
 import security from './routes/security.js';
 import auth from './routes/auth.js';
@@ -135,7 +135,7 @@ app.get('/v1/config', async (c) => {
     all<{ key: string; value: string }>(db,
       "SELECT key, value FROM system_settings WHERE key IN ('company','limits','service_types','app','scheduling')"),
     getSetting(db, 'payments', PAY_DEFAULTS),
-    one<{ id: string }>(db, "SELECT id FROM pricing_versions WHERE status = 'published' ORDER BY version DESC LIMIT 1"),
+    publishedRates(c.env),
     paysuiteReady(c.env),
   ]);
   const settings = Object.fromEntries(rows.map(s => [s.key, parseJson(s.value, {})]));
@@ -143,7 +143,7 @@ app.get('/v1/config', async (c) => {
   return c.json({
     ...envFlags(c.env),
     ...settings,
-    api_revision: 16,
+    api_revision: 17,
     hours,
     open_now: now.ok,
     zones: zones.map((z) => ({ ...z, polygon: parseJson(z.polygon, []) })),
@@ -155,7 +155,8 @@ app.get('/v1/config', async (c) => {
       sandbox: pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production',
       na_entrega: pay.pay_on_delivery_enabled,
     },
-    pricing_published: !!pricing && (c.env.ENVIRONMENT !== 'production' || pricing.id !== 'pricing-test-1'),
+    pricing_published: pricing.rules.length > 0,
+    trip_rates: pricing.rules,
   });
 });
 

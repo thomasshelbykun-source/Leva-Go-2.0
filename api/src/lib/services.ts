@@ -1,7 +1,22 @@
 import type { Db, Stmt } from './db.js';
 import { all, ApiError, forbidden, getSetting, nowIso, one, parseJson, run, uuid, type AppName, type AuthUser, type Ctx, type Env, type Role } from './core.js';
 import { randomToken, sha256 } from './crypto.js';
-import { canTransition, courierEarning, STATUS_LABELS, type Actor, type HoursRow, type OrderStatus, type Zone } from './domain.js';
+import { canTransition, courierEarning, STATUS_LABELS, type Actor, type HoursRow, type PricingRule, type OrderStatus, type Zone } from './domain.js';
+
+// A mesma versão serve para a consulta de preços e para o cálculo do pedido.
+export async function publishedRates(env: Env) {
+  const rows = await all<PricingRule & {id: string; version: number}>(env.DB,
+    `SELECT v.id, v.version, r.service_type, r.base_cents, r.per_km_cents, r.per_kg_cents, r.min_total_cents
+       FROM (SELECT id, version FROM pricing_versions WHERE status='published' ORDER BY version DESC LIMIT 1) v
+       JOIN pricing_rules r ON r.pricing_version_id=v.id
+       ORDER BY r.service_type DESC`);
+  const version = rows[0];
+  const commercial = version && (env.ENVIRONMENT !== 'production' || version.id !== 'pricing-test-1');
+  return {
+    id: version?.id ?? null, version: version?.version ?? null,
+    rules: commercial ? rows.map(({ id, version, ...rule }) => rule) : [],
+  };
+}
 
 // ------------------------------------------------------------------ Sessões
 // Com «Manter sessão iniciada» (por omissão), a sessão dura estes dias. Sem a opção, dura 1 dia.
