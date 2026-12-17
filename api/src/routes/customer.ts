@@ -258,7 +258,7 @@ r.post('/quotes', async (c) => {
 const point = (x: unknown) => {
   const p = x as { lat?: unknown; lon?: unknown; text?: unknown };
   if (!p || typeof p !== 'object') return 'Escolha o local.';
-  if (typeof p.lat !== 'number' || typeof p.lon !== 'number') return 'Escolha o local no mapa.';
+  if (typeof p.lat !== 'number' || typeof p.lon !== 'number') return 'Pesquise a morada ou seleccione um local guardado.';
   if (typeof p.text !== 'string' || p.text.trim().length < 3) return 'Descreva o local (rua, referência).';
   return null;
 };
@@ -925,6 +925,9 @@ r.post('/account/delete', async (c) => {
   const b = need<{ password: string; reason?: string }>(await c.req.json(), { password: v.str(1, 128), reason: v.optStr(300) });
   const row = await one<{ password_hash: string }>(c.env.DB, 'SELECT password_hash FROM users WHERE id = ?', u.id);
   if (!row || !(await verifyPassword(b.password, row.password_hash))) throw bad('senha', 'Palavra-passe incorrecta.');
+  const openWallet=await one(c.env.DB,`SELECT 1 WHERE wallet_available('cliente',?)<>0 OR wallet_available('estafeta',?)<>0
+    OR EXISTS (SELECT 1 FROM wallet_operations WHERE owner_id=? AND scope<>'admin' AND status IN ('pending','review'))`,u.id,u.id,u.id);
+  if (openWallet) throw conflict('carteira_activa','Regularize o saldo e os movimentos pendentes da carteira antes de eliminar a conta.');
   const active = await one(c.env.DB, "SELECT 1 FROM orders WHERE (customer_id = ? OR assigned_courier_id = ?) AND status NOT IN ('ENTREGUE','CANCELADO','DEVOLVIDO')", u.id, u.id);
   if (active) throw conflict('pedido_activo', 'Termine ou cancele as encomendas em curso antes de eliminar a conta.');
   await c.env.DB.batch([

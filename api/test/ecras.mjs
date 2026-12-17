@@ -125,6 +125,53 @@ export async function testarEcras(ctx) {
   }
 
   try {
+    for (const app of ['admin','cliente','estafeta']) {
+      const {page,context,errors}=await open(app,'/'+app+'/carteira?app=android');
+      await page.getByRole('heading',{name:'Movimentos',exact:true}).waitFor({timeout:5000});
+      const main=app==='admin';
+      ok((await page.getByRole('button',{name:'Extracto PaySuite'}).count()===1)===main,'extracto global isolado em '+app);
+      ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'carteira cabe no telemóvel em '+app);
+      if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'wallet-'+app+'.png'),fullPage:true});
+      await page.getByLabel('Filtrar movimentos').selectOption('failed');
+      await page.getByLabel('Filtrar movimentos').selectOption('all');
+      await page.getByRole('heading',{name:'Movimentos',exact:true}).waitFor({timeout:5000});
+      if (main) {
+        ok((await page.getByText('Entradas menos saídas confirmadas').count())===1,'a carteira principal abre no extracto da PaySuite');
+        await page.getByRole('button',{name:'LevaGo',exact:true}).click();
+        await page.getByText('Limite de levantamento da LevaGo',{exact:true}).waitFor({timeout:5000});
+        await page.setViewportSize({width:1330,height:900});
+        if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'wallet-desktop.png')});
+      }
+      // As credenciais dos testes estão desligadas. O browser nunca envia dinheiro.
+      const checkout='https://paysuite.tech/checkout/teste-carteira';
+      let accepted=0;
+      const snapshot=(await api('GET','/wallet',{token:tokens[app]})).data;
+      await context.route('**/v1/wallet**',async route=>{
+        const request=route.request();
+        if (request.method()==='GET') {
+          return route.fulfill({json:{...snapshot,ready:true,enabled:true}});
+        }
+        if (request.url().endsWith('/sync')) return route.fulfill({json:[]});
+        if (request.url().endsWith('/operations') && request.postDataJSON().kind==='deposit' &&
+            request.postDataJSON().amount_cents===2530 && request.headers()['idempotency-key']) {
+          accepted++;
+          return route.fulfill({json:{checkout_url:checkout,status:'pending'}});
+        }
+        return route.abort();
+      });
+      await context.route(checkout,route=>route.fulfill({contentType:'text/html',body:'<main>Checkout da carteira</main>'}));
+      await page.reload({waitUntil:'networkidle'});
+      await page.getByRole('button',{name:'Depositar',exact:true}).click({timeout:5000});
+      await page.getByPlaceholder('0,00').fill('25,30');
+      const dialog=page.getByRole('dialog');
+      if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'deposito-'+app+'.png')});
+      await dialog.getByRole('button',{name:'Abrir checkout'}).click();
+      await page.getByText('Checkout da carteira').waitFor({timeout:5000});
+      ok(accepted===1,'depósito aceita centavos e abre directamente um único checkout simulado em '+app);
+      await context.unrouteAll({behavior:'wait'});
+      ok(!errors.length,'carteira sem erros em '+app);
+      await context.close();
+    }
     console.log('Bairro só com nome, pesquisa no Android e entrega no mesmo bairro');
     {
       const created = await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Floresta   Teste' } });
@@ -158,6 +205,12 @@ export async function testarEcras(ctx) {
       const centre = { lat: -17.867, lon: 36.889, label: 'Floresta Teste, Quelimane' };
       await web.page.route('**/v1/bairros/' + created.data.id + '/locais', route => route.fulfill({json:{centre, options:[centre]}}));
       const inputs = web.page.getByPlaceholder('Escreve o nome do bairro');
+      await inputs.first().fill('Floresta Teste');
+      await web.page.getByText('Centro de Floresta Teste').waitFor();
+      await web.page.getByRole('button', { name: 'Alterar local' }).first().click();
+      await web.page.getByLabel('Morada de recolha').waitFor();
+      ok(await web.page.getByText(/no mapa/i).count() === 0 && await web.page.getByText('Usar a minha localização').count() === 1, 'site permite localização e pesquisa sem opção de mapa');
+      await inputs.first().fill('Icidua');
       await inputs.first().fill('Floresta Teste');
       await web.page.getByText('Centro de Floresta Teste').waitFor();
       await inputs.nth(1).fill('Coalane');
@@ -327,6 +380,7 @@ export async function testarEcras(ctx) {
       await cont2.click();
       ok(await page.getByText('Quando desejas a entrega?').isVisible() && await page.getByText('Tipo de entrega').isVisible(), 'Serviço: mostra quando e tipo de entrega');
       ok(await page.getByText('A previsão inclui a atribuição do estafeta').isVisible(), 'Serviço: mostra a nota da previsão');
+      ok(await page.getByText(/prioridade/i).count() === 0, 'tipo de entrega sem prioridade');
       if (covered) await page.getByRole('button', {name: /Expressa/}).click();
       await shot('3-servico');
       await page.getByRole('button', { name: 'Continuar' }).click();

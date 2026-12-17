@@ -377,6 +377,9 @@ export function Profile({ base }: { base: string }) {
 
   return (
     <Page title="Perfil e definições">
+      {(s.app === 'cliente' || me.roles.includes('courier')) && (
+        <ActionRow to={base + '/carteira'} icon="wallet" title="Minha carteira" sub="Saldo, depósitos e levantamentos" />
+      )}
       <div className="stack">
         <Card className="stack">
           <h3>Dados pessoais</h3>

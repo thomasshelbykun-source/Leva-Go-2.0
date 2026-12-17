@@ -9,17 +9,23 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = [], pollMs?: 
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(true);
+  // Uma resposta lenta de um filtro anterior não pode substituir o resultado mais recente.
+  const latest = useRef(0);
   const fnRef = useRef(fn);
   fnRef.current = fn;
   const reload = useCallback(async (quiet = false) => {
+    const ticket = ++latest.current;
     if (!quiet) setLoading(true);
     try {
-      setData(await fnRef.current());
+      const next = await fnRef.current();
+      if (ticket !== latest.current) return;
+      setData(next);
       setError(null);
     } catch (e) {
+      if (ticket !== latest.current) return;
       setError(e instanceof ApiError ? e : new ApiError(0, 'erro', 'Ocorreu um erro inesperado.'));
     } finally {
-      setLoading(false);
+      if (ticket === latest.current) setLoading(false);
     }
   }, []);
   useEffect(() => {

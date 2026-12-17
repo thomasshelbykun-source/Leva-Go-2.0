@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { MapView } from '../shared/map';
-import { IN_APP } from '../shared/inapp';
 import { useSession } from '../shared/session';
 import { Button, Field, Notice } from '../shared/ui';
 import { Icon } from '../shared/brand';
@@ -33,7 +31,6 @@ export function LocationPicker({ bairro, same, value, onChange, kind }: {
   const [saved, setSaved] = useState<Address[]>([]);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
-  const [map, setMap] = useState(false);
   const current = useRef(0);
   const change = useRef(onChange);
   change.current = onChange;
@@ -44,7 +41,6 @@ export function LocationPicker({ bairro, same, value, onChange, kind }: {
     setBusy(false);
     setMsg('');
     setQ('');
-    setMap(false);
     change.current({ lat: p.lat, lon: p.lon, text: p.label });
   };
 
@@ -99,7 +95,7 @@ export function LocationPicker({ bairro, same, value, onChange, kind }: {
       const r = await api.get<{ label: string; coverage: { ok: boolean; reason?: string } }>(`/places/reverse?lat=${lat}&lon=${lon}`);
       if (request !== current.current) return;
       if (!r.coverage.ok) setMsg(r.coverage.reason ?? 'Fora da área de cobertura.');
-      else choose({ lat, lon, label: /^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(r.label) ? 'Local indicado no mapa' : r.label });
+      else choose({ lat, lon, label: /^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(r.label) ? 'Localização actual' : r.label });
     } catch {
       if (request === current.current) setMsg('Não conseguimos confirmar a localização. Tente novamente.');
     } finally {
@@ -150,11 +146,7 @@ export function LocationPicker({ bairro, same, value, onChange, kind }: {
       </div>}
       <div className="row-between wrap">
         <button type="button" className="link" onClick={here}>Usar a minha localização</button>
-        {!IN_APP && <button type="button" className="link" aria-expanded={map} onClick={() => setMap(!map)}>
-          {map ? 'Fechar mapa' : 'Marcar no mapa'}
-        </button>}
       </div>
-      {map && <MapView height={220} onClick={(lat, lon) => void locate(lat, lon, ++current.current)} />}
       {msg && <Notice tone="warn">{msg}</Notice>}
     </div>
   );
@@ -168,10 +160,7 @@ export interface Preset {
   n: number;
 }
 
-/**
- * Campo de morada ao estilo dos mockups de 2026-11-05: pesquisa com pino,
- * "Usar a minha localização" (só na recolha) e "Selecionar no mapa" (só no site; o APK não tem mapa).
- */
+/** Pesquisa por morada ou localização actual na recolha. */
 export function AddressField({
   question, placeholder, kind, onChange, preset,
 }: { question: string; placeholder: string; kind: 'pickup' | 'dropoff'; onChange: (p: Point | null) => void; preset?: Preset | null }) {
@@ -180,7 +169,6 @@ export function AddressField({
   const [results, setResults] = useState<{ label: string; lat: number; lon: number }[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [ref, setRef] = useState('');
-  const [map, setMap] = useState(false);
   const [busy, setBusy] = useState(false);
   const [base, setBase] = useState<{ lat: number; lon: number; label: string } | null>(null);
 
@@ -273,26 +261,12 @@ export function AddressField({
           ))}
         </ul>
       )}
-      {(kind === 'pickup' || !IN_APP) && (
-        <div className={`ad-actions ${kind === 'pickup' && !IN_APP ? 'ad-two' : ''}`}>
-          {kind === 'pickup' && (
-            <button type="button" className="ad-btn ad-btn-soft" onClick={here} disabled={busy}>
-              <Icon name="crosshair" size={28} />
-              <span>{busy ? 'A localizar…' : 'Usar a minha localização'}</span>
-            </button>
-          )}
-          {!IN_APP && (
-            <button type="button" className={`ad-btn ${map ? 'ad-btn-on' : ''}`} onClick={() => setMap(!map)}>
-              <Icon name="mapFold" size={28} />
-              <span>Selecionar no mapa</span>
-            </button>
-          )}
-        </div>
-      )}
-      {map && !IN_APP && (
-        <div className="ad-map">
-          <MapView height={220} markers={base ? [{ lat: base.lat, lon: base.lon, kind }] : []} onClick={(lat, lon) => void choose(lat, lon)} />
-          <small>Toque no mapa para marcar o ponto exacto.</small>
+      {kind === 'pickup' && (
+        <div className="ad-actions">
+          <button type="button" className="ad-btn ad-btn-soft" onClick={here} disabled={busy}>
+            <Icon name="crosshair" size={28} />
+            <span>{busy ? 'A localizar…' : 'Usar a minha localização'}</span>
+          </button>
         </div>
       )}
       {msg && <Notice tone="warn">{msg}</Notice>}

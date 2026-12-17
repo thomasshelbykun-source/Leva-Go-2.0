@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, useEffect, useRef, useState } from 'react';
 import { NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { Avatar, Icon, Logo, type IconName } from '../shared/brand';
 import { ResetPassword } from '../shared/Auth';
@@ -10,6 +10,7 @@ import { Commission } from './Commission';
 import { IncidentDossier, SecurityCenter } from './Security';
 import { AdminOrderDetail, AdminOrders, CourierDetail, Couriers, CustomerDetail, Customers, Dashboard } from './Operations';
 
+const Wallet = lazy(() => import('../shared/Wallet'));
 const BASE = '/admin';
 type Entry = [string, IconName, string];
 const GROUPS: { name: string; icon: IconName; items: Entry[] }[] = [
@@ -20,7 +21,7 @@ const GROUPS: { name: string; icon: IconName; items: Entry[] }[] = [
     ['estafetas', 'scooter', 'Estafetas'], ['clientes', 'users', 'Clientes'],
   ] },
   { name: 'Financeiro', icon: 'wallet', items: [
-    ['tarifas', 'tag', 'Tarifas de entrega'], ['comissao', 'coins', 'Comissão da LevaGo'], ['paysuite', 'card', 'PaySuite'],
+    ['carteira', 'wallet', 'Carteira principal'], ['tarifas', 'tag', 'Tarifas de entrega'], ['comissao', 'coins', 'Comissão da LevaGo'], ['paysuite', 'card', 'PaySuite'],
     ['pagamentos', 'wallet', 'Pagamentos'], ['subscricoes', 'shield', 'Subscrições'],
   ] },
   { name: 'Gestão', icon: 'gear', items: [
@@ -80,7 +81,7 @@ function Shell() {
                 <Icon name={group.icon} size={19} /><span>{group.name}</span><Icon name="chevronRight" size={15} />
               </button>
               <div id={`admin-group-${index}`} hidden={closed.includes(group.name)}>
-                {group.items.map(([path, , label]) => <NavLink key={path} to={`${BASE}/${path}`} onClick={() => setOpen(false)}>{label}</NavLink>)}
+                {group.items.filter(([path]) => path !== 'carteira' || s.me?.roles.includes('super_admin')).map(([path, , label]) => <NavLink key={path} to={`${BASE}/${path}`} onClick={() => setOpen(false)}>{label}</NavLink>)}
               </div>
             </div>
           ))}
@@ -136,6 +137,7 @@ export default function AdminApp() {
             </RequireAuth>
           }
         >
+          <Route path="carteira" element={<Wallet />} />
           <Route index element={<Dashboard />} />
           <Route path="encomendas" element={<AdminOrders />} />
           <Route path="encomendas/:id" element={<AdminOrderDetail />} />

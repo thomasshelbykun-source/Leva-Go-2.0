@@ -285,12 +285,12 @@ r.post('/disputes/:id/resolve', async (c) => {
 r.post('/payouts', async (c) => {
   const u = admin(c);
   const b = need<{ courier_id: string; reference: string }>(await c.req.json(), { courier_id: v.str(10, 64), reference: v.str(3, 100) });
-  const sum = await one<{ s: number }>(c.env.DB, 'SELECT COALESCE(SUM(amount_cents),0) AS s FROM earnings_ledger WHERE courier_id = ? AND payout_id IS NULL', b.courier_id);
+  const sum = await one<{ s: number }>(c.env.DB, 'SELECT COALESCE(SUM(amount_cents),0) AS s FROM earnings_ledger WHERE courier_id = ? AND payout_id IS NULL AND wallet_id IS NULL', b.courier_id);
   if (!sum?.s || sum.s <= 0) throw bad('sem_saldo', 'Sem saldo por liquidar.');
   const id = uuid();
   await c.env.DB.batch([
     c.env.DB.prepare("INSERT INTO payouts (id, courier_id, amount_cents, status, reference, created_by, paid_at) VALUES (?,?,?, 'paid', ?, ?, ?)").bind(id, b.courier_id, sum.s, b.reference, u.id, nowIso()),
-    c.env.DB.prepare('UPDATE earnings_ledger SET payout_id = ? WHERE courier_id = ? AND payout_id IS NULL').bind(id, b.courier_id),
+    c.env.DB.prepare('UPDATE earnings_ledger SET payout_id = ? WHERE courier_id = ? AND payout_id IS NULL AND wallet_id IS NULL').bind(id, b.courier_id),
     auditStmt(c.env.DB, who(u), 'payout.create', 'payout', id, b.reference, null, { amount_cents: sum.s }),
     notifyStmt(c.env.DB, b.courier_id, `payout:${id}`, 'ganhos', 'Liquidação registada', `Foram liquidados ${(sum.s / 100).toFixed(2)} MT. Ref.: ${b.reference}`),
   ]);

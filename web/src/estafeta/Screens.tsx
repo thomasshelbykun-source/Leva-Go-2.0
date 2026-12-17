@@ -686,6 +686,7 @@ export function Earnings() {
   const [dispute, setDispute] = useState<string | null>(null);
   return (
     <Page title="Ganhos">
+      <ButtonLink to="/estafeta/carteira" kind="secondary">Minha carteira</ButtonLink>
       <Tabs value={period} onChange={setPeriod} options={[['day', 'Hoje'], ['week', '7 dias'], ['month', '30 dias']]} />
       <Loaded q={q}>
         {(d) => (
@@ -709,7 +710,7 @@ export function Earnings() {
                   <li key={e.id} className="row-between">
                     <span>
                       <strong>{e.code ?? (e.kind === 'ajuste' ? 'Ajuste' : e.kind)}</strong>
-                      <small> {dateTime(e.created_at)} {e.payout_id ? '· liquidado' : ''}</small>
+                      <small> {dateTime(e.created_at)} {e.payout_id ? '· liquidado' : e.wallet_id ? '· na carteira' : ''}</small>
                     </span>
                     <span>
                       {mt(e.amount_cents)}{' '}

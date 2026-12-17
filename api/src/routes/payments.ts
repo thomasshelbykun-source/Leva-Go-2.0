@@ -1,3 +1,4 @@
+import { checkRefund, checkOperation, type Operation } from '../lib/wallet.js';
 import { paySuiteConfig } from '../lib/paysuite-config.js';
 import { createCheckout, locateCheckout, paymentReference, verifiedEvent, type Checkout } from '../lib/paysuite.js';
 import type { Db, Stmt } from '../lib/db.js';
@@ -87,7 +88,7 @@ export async function applyPaymentEvent(db: Db, ev: ProviderEvent, raw: string) 
 
 type PendingCheckout = { id: string; provider_ref: string | null };
 
-async function reconcileCheckout(env: Env, intent: PendingCheckout) {
+export async function reconcileCheckout(env: Env, intent: PendingCheckout) {
   if (!intent.provider_ref) {
     const located = await locateCheckout(env, intent.id);
     if (!located.found || !located.event) return {status:'pending'};
@@ -128,6 +129,10 @@ async function validPaySuiteSignature(env: Env, raw: string, signature: string) 
   // a versão que abriu esta tentativa; o conteúdo só é processado depois da verificação.
   let ref: unknown;
   try { ref = JSON.parse(raw)?.data?.reference; } catch { return false; }
+  if (typeof ref === 'string' && /^LG[DW][a-f0-9]{27}$/.test(ref)) {
+    const row = await one<{version:number}>(env.DB,'SELECT paysuite_version AS version FROM wallet_operations WHERE reference=?',ref);
+    return !!row && row.version!==current.row.version && matches((await paySuiteConfig(env,row.version)).webhook);
+  }
   if (typeof ref !== 'string' || !/^LG[a-f0-9]{32}$/.test(ref)) return false;
   const id = ref.slice(2).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
   const intent = await one<{version: number}>(env.DB,
@@ -144,6 +149,18 @@ r.post('/webhook/:provider', async (c) => {
     const signature = (c.req.header('X-Signature') ?? '').toLowerCase().replace(/^sha256=/,'');
     if (!(await validPaySuiteSignature(c.env, raw, signature))) throw forbidden('Assinatura inválida.');
     const message = JSON.parse(raw);
+    if (['refund.success','refund.failed'].includes(message?.event)) {
+      await checkRefund(c.env,message.data?.id,message.data?.payment_id);
+      return c.json({ok:true});
+    }
+    const ref = message?.data?.reference;
+    if (typeof ref==='string' && /^LG[DW][a-f0-9]{27}$/.test(ref)) {
+      const op=await one<Operation>(c.env.DB,'SELECT * FROM wallet_operations WHERE reference=?',ref);
+      const prefix=op?.kind==='deposit'?'payment':'payout';
+      if (!op || ![prefix+'.success',prefix+'.failed'].includes(message.event)) return c.json({ignored:true});
+      const {id}=need<{id:string}>(message.data,{id:v.str(1,100)});
+      return c.json(await checkOperation(c.env,op,id));
+    }
     if (!['payment.success','payment.failed'].includes(message?.event)) return c.json({ignored:true});
     if (typeof message.data?.reference === 'string' && message.data.reference && !message.data.reference.startsWith('LG')) return c.json({ignored:true});
     const data = need<{id:string; reference:string}>(message.data ?? {}, {id:v.str(1,100),reference:v.str(1,50)});
