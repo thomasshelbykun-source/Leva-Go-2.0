@@ -57,6 +57,8 @@ O interruptor controla novos checkouts de entregas e pacotes. Ao reabrir o pagam
 
 As chaves introduzidas no painel ficam cifradas com AES-GCM no Neon. O servidor usa HKDF com a palavra-passe da ligação privada do Neon ou, quando definido, o segredo dedicado `PAYSUITE_VAULT_KEY`. Pages e Worker devem usar as mesmas credenciais de cofre e o mesmo `ENVIRONMENT`. Para mudar a chave do cofre ou a palavra-passe do Neon, tenha à mão as credenciais da PaySuite para as voltar a gravar. Pode definir uma chave de cofre aleatória independente e regravar ambos os campos antes de rodar a palavra-passe do Neon. As instalações que já tenham token e segredo nos bindings continuam a funcionar.
 
+Para consultar o extracto e activar os movimentos da carteira, siga o [guia das carteiras](CARTEIRA.md). A activação da carteira é separada dos checkouts de encomendas e pacotes.
+
 ### Subir o site
 
 1. Descarregue `levago-site` e descomprima.

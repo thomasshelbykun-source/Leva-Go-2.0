@@ -549,7 +549,7 @@ r.get('/earnings', async (c) => {
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   const entries = await all(
     c.env.DB,
-    `SELECT l.id, l.kind, l.amount_cents, l.note, l.created_at, l.payout_id, o.code, p.status AS payout_status
+    `SELECT l.id, l.kind, l.amount_cents, l.note, l.created_at, l.payout_id, l.wallet_id, o.code, p.status AS payout_status
        FROM earnings_ledger l LEFT JOIN orders o ON o.id = l.order_id LEFT JOIN payouts p ON p.id = l.payout_id
       WHERE l.courier_id = ? AND l.created_at >= ? ORDER BY l.created_at DESC`,
     u.id, since,
@@ -557,7 +557,7 @@ r.get('/earnings', async (c) => {
   const totals = await one<{ total: number; pending: number; deliveries: number }>(
     c.env.DB,
     `SELECT COALESCE(SUM(amount_cents),0) AS total,
-            COALESCE(SUM(CASE WHEN payout_id IS NULL THEN amount_cents ELSE 0 END),0) AS pending,
+            COALESCE(SUM(CASE WHEN payout_id IS NULL AND wallet_id IS NULL THEN amount_cents ELSE 0 END),0) AS pending,
             SUM(CASE WHEN kind = 'entrega' THEN 1 ELSE 0 END) AS deliveries
        FROM earnings_ledger WHERE courier_id = ? AND created_at >= ?`,
     u.id, since,

@@ -1,0 +1,27 @@
+# Carteiras da LevaGo
+
+## Super administrador
+
+Em **Financeiro → Carteira principal**, o primeiro separador mostra o extracto devolvido pela chave actual da PaySuite. Apenas uma sessão da administração com o papel de super administrador pode abrir a carteira principal, importar o extracto, autorizar pedidos ou movimentar os fundos da LevaGo.
+
+1. Abra **Extracto PaySuite** e carregue em **Sincronizar**. Confira as datas de leitura dos pagamentos, levantamentos e reembolsos. A leitura automática do painel percorre até dez páginas de cada recurso de cada vez. Se ainda houver páginas, volte a sincronizar. Quando a consulta falha, a última leitura é conservada e assinalada.
+2. Compare o resultado com o painel oficial. **Entradas menos saídas confirmadas** soma os pagamentos confirmados e desconta levantamentos e reembolsos confirmados. Os três quadros separam confirmados, pendentes e falhados por direcção. A [API pública da PaySuite](https://paysuite.tech/docs/) não documenta uma consulta directa do saldo disponível nem todas as taxas e ajustes. O valor calculado pode diferir do saldo líquido. Se a PaySuite partilhar o histórico da conta entre chaves, o extracto pode incluir outras aplicações.
+3. Abra **LevaGo** para conferir os movimentos locais, incluindo encomendas, pacotes, depósitos, levantamentos e reembolsos. O limite de levantamento da empresa considera as entradas próprias confirmadas, deduz reembolsos e levantamentos pendentes ou confirmados e exclui a remuneração dos estafetas. Depósitos pessoais e movimentos externos sem vínculo local não financiam o limite. Um reembolso manual deve usar a referência ou o identificador da devolução efectuada na PaySuite para evitar uma dupla reserva.
+4. Antes de activar, confirme que a chave da LevaGo permite criar pagamentos e levantamentos, que leu os custos, que a conta está habilitada para a actividade prevista e que o saldo líquido cobre os fundos dos utilizadores. Para ligar, escolha **Activar depósitos e levantamentos** e confirme a palavra-passe da LevaGo. A activação vale para a versão da configuração e a chave em uso. A carteira volta ao modo de consulta quando a configuração muda. **Pausar movimentos** impede novos pedidos e autorizações. As consultas e a confirmação das operações anteriores continuam.
+5. Em **Levantamentos a autorizar**, verifique o titular, número registado, valor e referência. Autorizar envia a transferência à PaySuite. Recusar liberta a reserva. Para levantar da conta principal, indique o titular e o número de destino. A confirmação com a palavra-passe envia o pedido directamente.
+
+## Clientes e estafetas
+
+Abra **Perfil → Minha carteira**. Os estafetas também podem entrar por **Ganhos** e transferir os ganhos por liquidar. Uma parcela transferida deixa de estar disponível para liquidação manual. Cada carteira pessoal é independente, incluindo quando a mesma pessoa tem os dois perfis.
+
+- Em **Depositar**, introduza o valor em meticais. O checkout abre na PaySuite. O saldo só muda após a confirmação pela API.
+- Em **Levantar**, confira o valor, o titular e o número móvel da conta. A LevaGo usa M-Pesa para 84 e 85, e-Mola para 86 e 87 e mKesh para 82 e 83. Introduza a palavra-passe da LevaGo. Nunca forneça o PIN da carteira móvel.
+- Um pedido em análise reserva o valor. Um levantamento confirmado mantém o débito e uma recusa liberta a reserva. Se a rede falhar, use **Verificar estado** e guarde a referência antes de iniciar outra operação.
+
+## Operação técnica
+
+A migração `0014_carteiras.sql` cria o registo de movimentos, as reservas e o extracto por chave. O servidor guarda montantes em centavos. A referência original e a chave de idempotência protegem contra envios repetidos. A confirmação consulta o identificador, referência, valor, estado e, nos levantamentos, método e beneficiário. Só o estado `completed` confirma. A ausência de resposta mantém a reserva. Uma divergência deve ser conferida com o prestador.
+
+O [webhook já usado pela LevaGo](CLOUDFLARE.md#configurar-a-paysuite) valida a assinatura e consulta o prestador. O agendador do Worker corre a cada 15 minutos. Cada ciclo pode verificar quatro movimentos pendentes e ler uma página por recurso. No Pages, a execução depende de tráfego. A API da carteira não devolve tokens nem o segredo do webhook.
+
+Os testes usam PostgreSQL descartável, Chromium e respostas simuladas do prestador. O envio de fundos reais depende da activação pelo super administrador e das permissões da PaySuite.

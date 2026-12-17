@@ -2,17 +2,17 @@ import { ApiError, bad, conflict, one, run, type Env } from './core.js';
 
 import { paySuiteConfig, PAYSUITE_WEBHOOK } from './paysuite-config.js';
 
-const api = 'https://paysuite.tech/api/v1/payments';
+const api = 'https://paysuite.tech/api/v1/';
 const site = 'https://levago.pages.dev';
 
 export function paymentReference(id: string) {
   return 'LG' + id.replaceAll('-', '');
 }
 
-async function request(token: string, path: string, body?: Record<string, string>) {
+export async function paySuiteRequest(token: string, path: string, body?: Record<string, unknown>, resource: 'payments' | 'payouts' | 'refunds' = 'payments') {
   if (!token) throw new ApiError(503, 'paysuite_indisponivel', 'A PaySuite ainda não está disponível.');
   // Workers aceita «manual» e «follow». Um 3xx fica no servidor, sem reenviar o token.
-  return fetch(api + path, {
+  return fetch(api + resource + path, {
     method: body ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(12000),
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
     ...(body ? {body:JSON.stringify(body)} : {}),
@@ -33,7 +33,7 @@ function checkoutLink(value: unknown) {
 
 export async function createCheckout(env: Env, intent: Checkout, token: string, reopening = false) {
   const back = intent.order_id ? '/cliente/pagar/'+intent.order_id : '/cliente/pagar-plano/'+intent.subscription_id;
-  const res = await request(token, '', {
+  const res = await paySuiteRequest(token, '', {
     amount:(intent.amount_cents / 100).toFixed(2), reference:paymentReference(intent.id),
     description:intent.order_id ? 'Entrega LevaGo' : 'Pacote LevaGo',
     webhook_url:PAYSUITE_WEBHOOK, return_url:site+back,
@@ -65,7 +65,7 @@ export async function locateCheckout(env: Env, id: string) {
   if (!row) throw conflict('referencia','Pagamento desconhecido.');
   const {token} = await paySuiteConfig(env, row.paysuite_version ?? 1);
   const page = row.paysuite_lookup_page;
-  const response = await request(token, `?page=${page}&limit=100`);
+  const response = await paySuiteRequest(token, `?page=${page}&limit=100`);
   const payload = response.ok ? await response.json().catch(() => null) as {
     status?: string; data?: {id?: string; reference?: string; checkout_url?: string}[];
     meta?: {current_page?: number; last_page?: number};
@@ -94,10 +94,10 @@ export async function verifiedEvent(env: Env, providerId: string, reference: str
   if (!intent || (intent.provider_ref && intent.provider_ref !== providerId)) throw conflict('referencia','Pagamento desconhecido.');
   const original = await paySuiteConfig(env, intent.paysuite_version ?? 1);
   const path = '/' + encodeURIComponent(providerId);
-  let res = original.token ? await request(original.token, path) : null;
+  let res = original.token ? await paySuiteRequest(original.token, path) : null;
   if (!res || [401, 403, 404].includes(res.status)) {
     const current = await paySuiteConfig(env);
-    if (current.token && current.token !== original.token) res = await request(current.token, path);
+    if (current.token && current.token !== original.token) res = await paySuiteRequest(current.token, path);
   }
   if (!res?.ok) throw new ApiError(503,'paysuite_consulta','Confirmação da PaySuite em curso.');
   const {data} = await res.json() as {data?:{id:string; reference:string; amount:number|string; currency?:string; checkout_url?:string; status:string}};

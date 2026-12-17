@@ -4,6 +4,8 @@ import { all, ApiError, getSetting, nowIso, one, parseJson, run, type Env, type 
 import { getDb, isNeonUrl, openDb, openHttpDb } from './lib/db.js';
 import { fitsBusinessHours, type OrderStatus } from './lib/domain.js';
 import { envFlags, publishedRates, loadHours, loadSession, notifyStmt, transition, type OrderRow } from './lib/services.js';
+import wallet from './routes/wallet.js';
+import { refreshWallet } from './lib/wallet.js';
 import admin from './routes/admin.js';
 import security from './routes/security.js';
 import auth from './routes/auth.js';
@@ -99,6 +101,8 @@ app.onError((err, c) => {
   const pgError = err as { code?: string; constraint?: string };
   if (pgError.code === 'P0001') {
     const reviewErrors: Record<string, string> = {
+      wallet_insufficient: 'Saldo disponível insuficiente para este levantamento.',
+      wallet_no_earnings: 'O saldo de ganhos mudou. Actualize a carteira.',
       courier_documents_pending: 'Aprove primeiro os documentos obrigatórios deste estafeta e veículo.',
       courier_vehicle_pending: 'Aprove primeiro o veículo indicado na candidatura.',
       courier_application_reviewed: 'Esta candidatura já foi revista.',
@@ -143,7 +147,7 @@ app.get('/v1/config', async (c) => {
   return c.json({
     ...envFlags(c.env),
     ...settings,
-    api_revision: 17,
+    api_revision: 18,
     hours,
     open_now: now.ok,
     zones: zones.map((z) => ({ ...z, polygon: parseJson(z.polygon, []) })),
@@ -168,6 +172,7 @@ app.get('/v1/internal/housekeeping', async (c) => {
 });
 
 app.route('/v1/auth', auth);
+app.route('/v1/wallet', wallet);
 app.route('/v1', customer);
 app.route('/v1/courier', courier);
 app.route('/v1/payments', payments);
@@ -180,7 +185,7 @@ app.notFound((c) => c.json({ error: 'nao_encontrado', message: 'Endereço inexis
 export async function housekeeping(env: Env) {
   const db = env.DB;
   const cutoff = new Date(Date.now() - 30 * 60_000).toISOString();
-  await refreshPendingPaySuite(env);
+  await Promise.all([refreshPendingPaySuite(env), refreshWallet(env)]);
   const unpaid = await all<OrderRow>(db, "SELECT * FROM orders WHERE status = 'AGUARDA_PAGAMENTO' AND created_at < ?", cutoff);
   for (const o of unpaid) {
     // Pagamento manual com código de transacção indicado: espera pela confirmação do Admin.

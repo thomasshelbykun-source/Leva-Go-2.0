@@ -12,6 +12,7 @@ const Track = lazy(() => import('./Track').then(m => ({ default: m.Track })));
 const IncidentDetail = lazy(() => import('./Incidents').then(m => ({ default: m.IncidentDetail })));
 const MyIncidents = lazy(() => import('./Incidents').then(m => ({ default: m.MyIncidents })));
 
+const Wallet = lazy(() => import('../shared/Wallet'));
 const BASE = '/cliente';
 const TABS: [string, IconName, string][] = [
   [BASE, 'home', 'Início'],
@@ -51,6 +52,7 @@ export default function ClienteApp() {
           </RequireAuth>
         }
       >
+        <Route path="carteira" element={<Wallet />} />
         <Route index element={<Home />} />
         <Route path="nova" element={<NewOrder />} />
         <Route path="pagar/:id" element={<Payment kind="order" />} />

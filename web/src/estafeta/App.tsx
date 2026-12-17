@@ -1,9 +1,11 @@
+import { lazy } from 'react';
 import { Link, Navigate, NavLink, Outlet, Route, Routes } from 'react-router-dom';
 import { Icon, type IconName } from '../shared/brand';
 import { Notifications, Profile, Support } from '../cliente/Screens';
 import { RequireAuth } from '../shared/session';
 import { Apply, CourierHome, Earnings, History, Task, Vehicle } from './Screens';
 
+const Wallet = lazy(() => import('../shared/Wallet'));
 const BASE = '/estafeta';
 const TABS: [string, IconName, string][] = [
   [BASE, 'home', 'Início'],
@@ -54,6 +56,7 @@ export default function EstafetaApp() {
           </RequireAuth>
         }
       >
+        <Route path="carteira" element={<Wallet />} />
         <Route index element={<CourierHome />} />
         <Route path="candidatura" element={<Apply />} />
         <Route path="tarefa/:id" element={<Task />} />

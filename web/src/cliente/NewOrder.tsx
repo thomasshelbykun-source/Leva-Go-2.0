@@ -468,8 +468,6 @@ export function NewOrder() {
                 ) : (
                   <small>
                     Previsão: de 15 min a 1 hora
-                    <br />
-                    Prioridade máxima
                   </small>
                 )}
                 {home.data && <em className="cx-service-plus">{included(s) ? 'Incluída no pacote' : 'Pagar por viagem'}</em>}

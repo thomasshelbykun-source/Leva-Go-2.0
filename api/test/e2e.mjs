@@ -6,6 +6,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { unlinkSync, writeFileSync } from 'node:fs';
+import { testarWallet } from './wallet-flow.mjs';
 import { testarPaySuite, testarConfigPaySuite } from './paysuite-flow.mjs';
 import { testarFuncoes } from './funcoes.mjs';
 import { SCREEN_ORIGIN, testarEcras } from './ecras.mjs';
@@ -449,6 +450,7 @@ async function main() {
     const resetDone = await api('POST','/auth/reset/finish',{body:{verification_id:reset.data.verification_id,code:reset.data.dev_code,password:'nova-conta123'}});
     ok(resetDone.status === 200, 'Conta sem e-mail recupera o acesso com o código SMS');
     await testarConfigPaySuite({ok,api,adminToken,admin2Token,clientToken:cli.token,workers,adminSql,dbUrl});
+    await testarWallet({ok,api,BASE,adminToken,admin2Token,cli,winner,adminSql,dbUrl,workers});
     if (!workers) await testarPaySuite({ok,api,BASE,register,adminToken,admin2Token,orderBody,A,B,adminSql,dbUrl,otherCustomer:cli.token});
     if (process.env.E2E_SCREENS !== '0') {
       console.log('Testes de ecrã (browser)');
