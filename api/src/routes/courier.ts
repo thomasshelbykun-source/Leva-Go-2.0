@@ -19,8 +19,8 @@ async function courierState(db: Db, userId: string) {
     one<{ id: string; vehicle_id: string | null; status: string; review_note: string | null; created_at: string }>(
       db, 'SELECT id, vehicle_id, status, review_note, created_at FROM courier_applications WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', userId,
     ),
-    all<{ id: string; kind: string; plate: string | null; capacity_kg: number; status: string; ownership: string; review_note: string | null }>(
-      db, 'SELECT id, kind, plate, capacity_kg, status, ownership, review_note FROM vehicles WHERE courier_id = ? ORDER BY created_at', userId,
+    all<{ id: string; kind: string; plate: string | null; capacity_kg: number; status: string; ownership: string; review_note: string | null; updated_at: string }>(
+      db, 'SELECT id, kind, plate, capacity_kg, status, ownership, review_note, updated_at FROM vehicles WHERE courier_id = ? ORDER BY created_at', userId,
     ),
   ]);
   const vehicle = vehicles.find((x) => x.status === 'approved') ?? null;
@@ -550,15 +550,36 @@ r.post('/vehicles', async (c) => {
 
 /** Alterar dados do veículo volta a pô-lo em revisão (deixa de receber tarefas até aprovação). */
 r.patch('/vehicles/:id', async (c) => {
-  const u = requireRole(c, 'courier');
-  const b = need<{ plate?: string; capacity_kg: number }>(await c.req.json(), { plate: v.optStr(20), capacity_kg: v.num(0.5, 15) });
-  const before = await one(c.env.DB, 'SELECT * FROM vehicles WHERE id = ? AND courier_id = ?', c.req.param('id'), u.id);
-  if (!before) throw notFound();
-  await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE vehicles SET plate = COALESCE(?, plate), capacity_kg = ?, status = 'pending', updated_at = ? WHERE id = ?").bind(b.plate ?? null, b.capacity_kg, nowIso(), c.req.param('id')),
-    auditStmt(c.env.DB, { id: u.id, role: 'courier' }, 'vehicle.update', 'vehicle', c.req.param('id'), 'Alteração pelo estafeta', before, b),
-    notifyStmt(c.env.DB, u.id, `vehicle:${c.req.param('id')}:${Date.now()}`, 'conta', 'Veículo em revisão', 'As alterações ao veículo foram enviadas para aprovação.'),
+  // Antes da aprovação, o candidato só tem o papel de cliente.
+  const u = requireRole(c, 'customer', 'courier');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const courier = u.roles.includes('courier');
+  const b = need<{ plate?: string; capacity_kg: number; updated_at?: string }>(await c.req.json(), {
+    plate: v.optStr(20), capacity_kg: v.num(0.5, 15), updated_at: v.optStr(40),
+  });
+  const before = await one<{kind: string; plate: string | null; updated_at: string}>(db,
+    'SELECT * FROM vehicles WHERE id=? AND courier_id=?', id, u.id);
+  if (!before) throw forbidden('Só pode alterar o seu próprio veículo.');
+  const plate = before.kind === 'motorizada' ? (b.plate ?? before.plate) : before.plate;
+  if (before.kind === 'motorizada' && !plate) throw bad('matricula', 'Indique a matrícula da motorizada.');
+  const stale = () => conflict('veiculo_alterado', 'O veículo ou a candidatura mudou. Actualize a página e confira o estado antes de reenviar.');
+  if (b.updated_at && b.updated_at !== before.updated_at) throw stale();
+  // Uma candidatura em análise só permite editar o veículo dessa candidatura.
+  // Conferir a versão na própria escrita impede sobrepor uma decisão do ADM.
+  const saved = await db.guarded(db.prepare(`UPDATE vehicles v SET plate=?, capacity_kg=?, status='pending', review_note=NULL, updated_at=now_iso()
+    WHERE v.id=? AND v.courier_id=? AND v.updated_at=? AND EXISTS (
+      SELECT 1 FROM courier_profiles p WHERE p.user_id=v.courier_id AND (
+        (p.status='active' AND ?=1) OR (p.status='pending' AND EXISTS (
+          SELECT 1 FROM courier_applications a WHERE a.user_id=p.user_id AND a.vehicle_id=v.id AND a.status='pending'
+        ))
+      )
+    )`).bind(plate, b.capacity_kg, id, u.id, before.updated_at, courier), [
+    auditStmt(db, { id: u.id, role: courier ? 'courier' : 'customer' }, 'vehicle.update', 'vehicle', id, null, before,
+      { plate, capacity_kg: b.capacity_kg, status: 'pending' }),
+    notifyStmt(db, u.id, `vehicle:${id}:${Date.now()}`, 'conta', 'Veículo em revisão', 'O veículo foi enviado para aprovação.'),
   ]);
+  if (!saved) throw stale();
   return c.json({ ok: true, status: 'pending' });
 });
 

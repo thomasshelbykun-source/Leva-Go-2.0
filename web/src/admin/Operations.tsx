@@ -223,7 +223,9 @@ export function Couriers() {
               <Table
                 head={['Nome', 'Vínculo', 'Estado', 'Online', 'Veículo', 'Entregas', 'Avaliação', '']}
                 rows={d.couriers.map((c: any) => [
-                  c.name, lbl(c.link_type), lbl(c.status), c.is_online ? <Badge tone="ok">Online</Badge> : '—', c.vehicle ?? 'Sem veículo aprovado', c.delivered,
+                  c.name, lbl(c.link_type), lbl(c.status), c.is_online ? <Badge tone="ok">Online</Badge> : '—',
+                  <>{c.vehicle ?? (c.vehicle_pending ? null : 'Sem veículo aprovado')} {c.vehicle_pending && <Badge tone="warn">Veículo em revisão</Badge>}</>,
+                  c.delivered,
                   c.rating_avg ? `${Number(c.rating_avg).toFixed(1)} (${c.rating_count})` : '—', <Link to={`/admin/estafetas/${c.user_id}`}>Abrir</Link>,
                 ])}
               />
@@ -273,7 +275,7 @@ export function CourierDetail() {
               title: includeVehicle || lastDoc ? 'Aprovar e activar estafeta' : 'Aprovar candidatura',
               text: confirm.filter(Boolean).join(' '),
               path: `/admin/applications/${pendingApp.id}/review`,
-              body: { decision: 'approved', zone_id: zone || undefined,
+              body: { decision: 'approved', zone_id: zone || undefined, vehicle_updated_at: appVehicle.updated_at,
                 ...(includeVehicle && {approve_vehicle_id: appVehicle.id, vehicle_status: appVehicle.status}),
                 ...(lastDoc && {approve_document_id: lastDoc.id}) },
             });
@@ -311,8 +313,8 @@ export function CourierDetail() {
                   rows={d.vehicles.map((v: any) => [
                     lbl(v.kind), v.plate ?? '—', `${v.capacity_kg} kg`, lbl(v.ownership), lbl(v.status), v.missing_docs.map((k: string) => DOCS[k]).join(', ') || 'Todos aprovados',
                     <span className="row-end">
-                      <button className="link" disabled={own || v.missing_docs.length > 0 || v.status === 'approved'} onClick={() => { setNum(String(v.capacity_kg)); setDlg({ title: 'Aprovar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'approved' }, extra: 'capacity' }); }}>Aprovar</button>
-                      <button className="link danger" disabled={own || v.status === 'rejected'} onClick={() => setDlg({ title: 'Rejeitar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'rejected' }, danger: true })}>Rejeitar</button>
+                      <button className="link" disabled={own || v.missing_docs.length > 0 || v.status === 'approved'} onClick={() => { setNum(String(v.capacity_kg)); setDlg({ title: 'Aprovar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'approved', updated_at: v.updated_at }, extra: 'capacity' }); }}>Aprovar</button>
+                      <button className="link danger" disabled={own || v.status === 'rejected'} onClick={() => setDlg({ title: 'Rejeitar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'rejected', updated_at: v.updated_at }, danger: true })}>Rejeitar</button>
                     </span>,
                   ])}
                 />

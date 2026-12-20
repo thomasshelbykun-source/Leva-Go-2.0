@@ -3,7 +3,7 @@ export async function testCourierRegistration({api, adminToken, admin2Token, cli
   const account = {
     account:'new', phone:'845632190', name:'Estafeta de teste', password:'segredo123',
     legal_version:'2026-12-07', consent_terms:true, consent_privacy:true,
-    link_type:'independente', vehicle_kind:'bicicleta', ownership:'particular', capacity_kg:8, consent:true,
+    link_type:'independente', vehicle_kind:'bicicleta', ownership:'empresa', capacity_kg:10, consent:true,
   };
   const submit = (body, token=admin2Token) => api('POST','/admin/couriers',{token,body});
   ok((await submit(account, cli.token)).status===403, 'cliente não regista estafetas pelo painel');
@@ -27,8 +27,8 @@ export async function testCourierRegistration({api, adminToken, admin2Token, cli
     return api('POST',`/admin/couriers/${user_id}/documents`,{token:auth,form});
   };
   const review = (id,status='approved',auth=adminToken)=>api('POST',`/admin/documents/${id}/review`,{token:auth,body:{status}});
-  const approve = (auth=adminToken,vehicle_status='rejected',approve_document_id)=>api('POST',`/admin/applications/${application_id}/review`,{
-    token:auth,body:{decision:'approved', approve_vehicle_id:vehicle_id, vehicle_status, approve_document_id},
+  const approve = (auth=adminToken,vehicle_status='rejected',approve_document_id,vehicle_updated_at)=>api('POST',`/admin/applications/${application_id}/review`,{
+    token:auth,body:{decision:'approved', approve_vehicle_id:vehicle_id, vehicle_status, approve_document_id, vehicle_updated_at},
   });
   ok((await attach('bi',cli.token)).status===403, 'ficheiros de outro estafeta são reservados ao painel');
   for(const kind of ['bi','bi','outro']) {
@@ -37,7 +37,24 @@ export async function testCourierRegistration({api, adminToken, admin2Token, cli
   }
   const snapshot = await detail();
   ok(snapshot.documents.every(d=>d.status==='approved') && snapshot.vehicles[0].missing_docs.join(',')==='foto','dois BI aprovados não substituem a fotografia');
-  await api('POST',`/admin/vehicles/${vehicle_id}/review`,{token:admin2Token,body:{status:'rejected'}});
+  const reviewVehicle = (status, extra = {}) => api('POST',`/admin/vehicles/${vehicle_id}/review`,{token:admin2Token,body:{status,...extra}});
+  const resend = (capacity_kg, extra = {}, auth = token) => api('PATCH',`/courier/vehicles/${vehicle_id}`,{token:auth,body:{capacity_kg,...extra}});
+  await reviewVehicle('rejected',{reason:'Verificar a capacidade'});
+  const rejected = (await state()).vehicles[0];
+  ok((await resend(9,{},cli.token)).status===403, 'um candidato não pode modificar a bicicleta de outro candidato');
+  ok((await resend(16)).status===400, 'capacidade inválida não reabre a revisão');
+  const retry = await resend(10,{updated_at:rejected.updated_at});
+  ok(retry.status===200 && retry.data.status==='pending', 'candidato reenvia bicicleta rejeitada com os mesmos 10 kg (HTTP '+retry.status+')');
+  const previous = (await state()).vehicles[0];
+  const edited = await resend(8.5,{updated_at:previous.updated_at});
+  const revised = await detail();
+  ok(edited.status===200 && revised.vehicles[0].status==='pending' && revised.vehicles[0].capacity_kg===8.5 && !revised.vehicles[0].review_note, 'ADM recebe a capacidade corrigida e o veículo volta à revisão');
+  const fleet = (await api('GET','/admin/couriers',{token:admin2Token})).data.couriers;
+  ok(fleet.find(c=>c.user_id===user_id)?.vehicle_pending,'a frota indica o veículo por rever');
+  ok((await resend(10,{updated_at:previous.updated_at})).status===409, 'o formulário antigo não substitui os dados enviados');
+  ok((await reviewVehicle('rejected',{updated_at:previous.updated_at})).status===409, 'ADM não decide sobre uma ficha desactualizada');
+  ok(!(await state()).is_courier && (await api('POST','/courier/availability',{token,body:{online:true}})).status===403, 'reenviar não activa o estafeta');
+  await reviewVehicle('rejected');
   ok((await approve()).status===409, 'documentação incompleta impede a aprovação conjunta');
   const before = await state();
   ok(before.profile.status==='pending' && !before.is_courier && before.application.status==='pending' && before.vehicles[0].status==='rejected','falha preserva veículo, conta, perfil e candidatura');
@@ -54,10 +71,12 @@ export async function testCourierRegistration({api, adminToken, admin2Token, cli
   ok((await detail()).vehicles[0].missing_docs.length===0, 'nova decisão fica gravada ao reabrir a ficha');
   ok((await approve(admin2Token)).status===403, 'apenas o super ADM pode aprovar veículo e candidatura numa só decisão');
   ok((await approve(adminToken,'pending')).status===409,'recusa anterior exige confirmação explícita do estado correcto');
+  ok((await approve(adminToken,'rejected',undefined,rejected.updated_at)).status===409,'aprovação conjunta recusa dados anteriores ao reenvio');
   const results = await Promise.all([approve(),approve()]);
   ok(results.filter(r=>r.status===200 && r.data.active).length===1 && results.some(r=>r.status===409), 'aprovação simultânea activa o estafeta uma única vez');
   const after=await state();
   ok(after.is_courier && after.profile.status==='active' && after.application.status==='approved' && after.vehicle.id===vehicle_id, 'a mesma sessão já reconhece o estafeta e o veículo aprovados');
+  ok((await resend(11,{updated_at:before.vehicles[0].updated_at})).status===409, 'reenvio atrasado não desfaz a decisão do super ADM');
   ok((await api('POST','/courier/availability',{token,body:{online:true}})).status===200, 'o estafeta aprovado pelo super ADM pode ficar online');
   await api('POST','/courier/availability',{token,body:{online:false}});
 }
