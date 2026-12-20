@@ -719,57 +719,82 @@ export function Earnings() {
 export function Vehicle() {
   const { api } = useSession();
   const q = useLoad(() => api.get('/courier/me'), []);
-  const [edit, setEdit] = useState<{ id: string; plate: string; capacity_kg: string } | null>(null);
-  const a = useAction();
   return (
     <Page title="Veículo" back="/estafeta/perfil">
       <Loaded q={q}>
         {(m) => (
           <div className="stack">
+            {q.error && <ErrorBox error={q.error} retry={() => q.reload()} />}
             {m.vehicles.length === 0 && <Empty title="Sem veículo" action={<ButtonLink to="/estafeta/candidatura">Fazer candidatura</ButtonLink>} />}
-            {m.vehicles.map((v: any) => (
-              <Card key={v.id} className="stack">
-                <div className="row-between">
-                  <strong>
-                    {v.kind === 'motorizada' ? 'Motorizada' : 'Bicicleta'} {v.plate ?? ''}
-                  </strong>
-                  {st(v.status)}
-                </div>
-                <KV items={[['Capacidade', `${v.capacity_kg} kg`], ['Propriedade', v.ownership === 'empresa' ? 'LevaGo' : 'Particular'], ...(v.review_note ? ([['Nota da revisão', v.review_note]] as [string, string][]) : [])]} />
-                {edit?.id === v.id ? (
-                  <>
-                    <Notice tone="warn">Alterar o veículo volta a pô-lo em revisão. Não recebe pedidos até nova aprovação.</Notice>
-                    {v.kind === 'motorizada' && (
-                      <Field label="Matrícula">
-                        <input value={edit!.plate} onChange={(e) => setEdit({ ...edit!, plate: e.target.value.toUpperCase() })} />
-                      </Field>
-                    )}
-                    <Field label="Capacidade (kg)">
-                      <input inputMode="decimal" value={edit!.capacity_kg} onChange={(e) => setEdit({ ...edit!, capacity_kg: e.target.value })} />
-                    </Field>
-                    <ErrorBox error={a.error} />
-                    <Button
-                      busy={a.busy}
-                      onClick={async () => {
-                        if (await a.run(() => api.patch(`/courier/vehicles/${v.id}`, { plate: edit!.plate || undefined, capacity_kg: Number(edit!.capacity_kg.replace(',', '.')) }))) {
-                          setEdit(null);
-                          q.reload();
-                        }
-                      }}
-                    >
-                      Enviar para revisão
-                    </Button>
-                  </>
-                ) : (
-                  <Button kind="secondary" onClick={() => setEdit({ id: v.id, plate: v.plate ?? '', capacity_kg: String(v.capacity_kg) })}>
-                    Alterar dados
-                  </Button>
-                )}
-              </Card>
-            ))}
+            {m.profile?.status === 'suspended' && <Notice tone="warn">A conta está suspensa. Contacte o apoio.</Notice>}
+            {m.application?.status === 'rejected' && m.profile?.status === 'pending' && <>
+              <Notice tone="warn">A candidatura foi recusada. Pode apresentar uma nova candidatura com os dados correctos.</Notice>
+              <ButtonLink to="/estafeta/candidatura">Nova candidatura</ButtonLink>
+            </>}
+            {m.vehicles.map((v: VehicleData) => {
+              const candidate = m.profile?.status === 'pending' && m.application?.status === 'pending' && m.application.vehicle_id === v.id;
+              return <VehicleCard key={v.id} vehicle={v} reload={q.reload} candidate={candidate}
+                editable={candidate || (m.is_courier && m.profile?.status === 'active')} />;
+            })}
           </div>
         )}
       </Loaded>
     </Page>
   );
+}
+
+type VehicleData = {
+  id: string; kind: string; plate: string | null; capacity_kg: number; ownership: string;
+  status: string; review_note: string | null; updated_at: string;
+};
+
+function VehicleCard({ vehicle: v, editable, candidate, reload }: {
+  vehicle: VehicleData; editable: boolean; candidate: boolean; reload: () => Promise<void>;
+}) {
+  const { api } = useSession();
+  const a = useAction();
+  const [edit, setEdit] = useState<{ plate: string; capacity: string; version: string } | null>(null);
+  const [sent, setSent] = useState(false);
+  const motor = v.kind === 'motorizada';
+  const send = () => a.run(async () => {
+    const kg = edit ? Number(edit.capacity.replace(',', '.')) : v.capacity_kg;
+    if (!Number.isFinite(kg) || kg < 0.5 || kg > 15) throw new Error('Indique uma capacidade entre 0,5 e 15 kg.');
+    const plate = motor ? (edit?.plate ?? v.plate)?.trim() : undefined;
+    if (motor && !plate) throw new Error('Indique a matrícula da motorizada.');
+    const result = await api.patch(`/courier/vehicles/${v.id}`, { plate, capacity_kg: kg, updated_at: edit?.version ?? v.updated_at });
+    if (!result.ok || result.status !== 'pending') throw new Error('Não foi possível confirmar o envio. Actualize a página.');
+    setEdit(null);
+    setSent(true);
+    await reload();
+  });
+  return <Card className="stack">
+    <div className="row-between">
+      <strong>{motor ? 'Motorizada' : 'Bicicleta'} {v.plate ?? ''}</strong>
+      {st(v.status)}
+    </div>
+    <KV items={[['Capacidade', `${v.capacity_kg} kg`], ['Propriedade', v.ownership === 'empresa' ? 'LevaGo' : 'Particular'],
+      ...(v.review_note ? ([['Nota da revisão', v.review_note]] as [string, string][]) : [])]} />
+    {sent && v.status === 'pending' && <div role="status"><Notice tone="ok">Veículo enviado para revisão. Aguarde a decisão da equipa.</Notice></div>}
+    {editable && <>
+      {edit && <>
+        {v.status === 'approved' && <Notice tone="warn">O veículo volta a ficar em análise e só poderá ser usado após nova aprovação.</Notice>}
+        {motor && <Field label="Matrícula">
+          <input value={edit.plate} maxLength={20} onChange={e => setEdit({ ...edit, plate: e.target.value.toUpperCase() })} />
+        </Field>}
+        <Field label="Capacidade (kg)" hint="De 0,5 a 15 kg.">
+          <input inputMode="decimal" value={edit.capacity} onChange={e => setEdit({ ...edit, capacity: e.target.value })} />
+        </Field>
+      </>}
+      <ErrorBox error={a.error} />
+      {(edit || v.status === 'rejected') && <Button busy={a.busy} onClick={send}>
+        {edit ? 'Enviar para revisão' : 'Reenviar para revisão'}
+      </Button>}
+      <Button kind="secondary" disabled={a.busy} onClick={() => {
+        a.setError(null);
+        setSent(false);
+        setEdit(edit ? null : { plate: v.plate ?? '', capacity: String(v.capacity_kg), version: v.updated_at });
+      }}>{edit ? 'Cancelar' : 'Alterar dados'}</Button>
+    </>}
+    {candidate && <Link to="/estafeta/candidatura">Ver candidatura e documentos</Link>}
+  </Card>;
 }

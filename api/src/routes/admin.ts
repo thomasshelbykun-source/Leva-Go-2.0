@@ -202,7 +202,10 @@ r.get('/couriers', async (c) => {
     c.env.DB,
     `SELECT p.user_id, u.name, u.phone, p.link_type, p.status, p.is_online, p.rating_avg, p.rating_count, p.zone_id,
             (SELECT COUNT(*) FROM orders o WHERE o.assigned_courier_id = p.user_id AND o.status = 'ENTREGUE') AS delivered,
-            (SELECT kind || ' ' || capacity_kg || ' kg' FROM vehicles WHERE courier_id = p.user_id AND status = 'approved' LIMIT 1) AS vehicle
+            (SELECT kind || ' ' || capacity_kg || ' kg' FROM vehicles WHERE courier_id = p.user_id AND status = 'approved' LIMIT 1) AS vehicle,
+            EXISTS(SELECT 1 FROM vehicles v WHERE v.courier_id=p.user_id AND v.status='pending'
+              AND (p.status='active' OR EXISTS (SELECT 1 FROM courier_applications a
+                WHERE a.user_id=p.user_id AND a.vehicle_id=v.id AND a.status='pending'))) AS vehicle_pending
        FROM courier_profiles p JOIN users u ON u.id = p.user_id ORDER BY u.name`,
   );
   return c.json({ applications: apps.map((a) => ({ ...a, phone: maskPhone(String(a.phone)) })), couriers: couriers.map((x) => ({ ...x, phone: maskPhone(String(x.phone)) })) });
@@ -258,9 +261,9 @@ r.post('/documents/:id/review', async (c) => {
 r.post('/applications/:id/review', async (c) => {
   const u = admin(c);
   const db = c.env.DB;
-  const b = need<{ decision: 'approved' | 'rejected'; reason?: string; zone_id?: string; approve_vehicle_id?: string; vehicle_status?: string; approve_document_id?: string }>(
+  const b = need<{ decision: 'approved' | 'rejected'; reason?: string; zone_id?: string; approve_vehicle_id?: string; vehicle_status?: string; approve_document_id?: string; vehicle_updated_at?: string }>(
     await c.req.json(), {decision: v.oneOf('approved','rejected'), ...reasonRule, zone_id: v.optStr(64),
-      approve_vehicle_id: v.optStr(64), vehicle_status: v.optStr(16), approve_document_id: v.optStr(64)});
+      approve_vehicle_id: v.optStr(64), vehicle_status: v.optStr(16), approve_document_id: v.optStr(64), vehicle_updated_at: v.optStr(40)});
   const app = await one<{ id: string; user_id: string; status: string; vehicle_id: string | null }>(
     db, 'SELECT id,user_id,status,vehicle_id FROM courier_applications WHERE id=?', c.req.param('id'));
   if (!app) throw notFound();
@@ -296,9 +299,9 @@ r.post('/applications/:id/review', async (c) => {
         SELECT 1 FROM courier_applications a JOIN vehicles v ON v.id=a.vehicle_id AND v.courier_id=a.user_id
         JOIN users u ON u.id=a.user_id
         WHERE a.id=? AND a.user_id=? AND a.status='pending' AND u.status='active' AND v.id=?
-          AND v.status=? ${documentGuard} FOR UPDATE OF a,v)`)
+          AND v.status=? AND v.updated_at=COALESCE(?,v.updated_at) ${documentGuard} FOR UPDATE OF a,v)`)
       .bind(now, b.zone_id || null, now, app.user_id, app.id, app.user_id, app.vehicle_id, together ? b.vehicle_status : 'approved',
-        ...(lastDoc ? [lastDoc] : []));
+        b.vehicle_updated_at, ...(lastDoc ? [lastDoc] : []));
     if (lastDoc) writes.push(
       db.prepare("UPDATE courier_documents SET status='approved' WHERE id=? AND courier_id=?").bind(lastDoc, app.user_id),
       auditStmt(db, who(u), 'document.approved', 'courier_document', lastDoc, null, {status:'pending'}, {status:'approved', application_id:app.id}),
@@ -321,16 +324,21 @@ r.post('/applications/:id/review', async (c) => {
 
 r.post('/vehicles/:id/review', async (c) => {
   const u = admin(c);
-  const b = need<{ status: 'approved' | 'rejected'; reason?: string; capacity_kg?: number }>(await c.req.json(), { status: v.oneOf('approved', 'rejected'), ...reasonRule, capacity_kg: (x) => (x === undefined || (typeof x === 'number' && x > 0 && x <= 15) ? null : 'Capacidade entre 0 e 15 kg.') });
-  const veh = await one<{ courier_id: string; capacity_kg: number }>(c.env.DB, 'SELECT * FROM vehicles WHERE id = ?', c.req.param('id'));
+  const b = need<{ status: 'approved' | 'rejected'; reason?: string; capacity_kg?: number; updated_at?: string }>(await c.req.json(), {
+    status: v.oneOf('approved', 'rejected'), ...reasonRule, updated_at: v.optStr(40),
+    capacity_kg: (x) => (x === undefined || (typeof x === 'number' && x > 0 && x <= 15) ? null : 'Capacidade entre 0 e 15 kg.'),
+  });
+  const veh = await one<{ courier_id: string; capacity_kg: number; updated_at: string }>(c.env.DB, 'SELECT * FROM vehicles WHERE id = ?', c.req.param('id'));
   if (!veh) throw notFound();
   if (veh.courier_id === u.id) throw forbidden('Não pode aprovar o seu próprio veículo.');
-  await c.env.DB.batch([
-    c.env.DB.prepare('UPDATE vehicles SET status = ?, review_note = ?, capacity_kg = ?, updated_at = ? WHERE id = ?').bind(b.status, b.reason, b.capacity_kg ?? veh.capacity_kg, nowIso(), c.req.param('id')),
-    auditStmt(c.env.DB, who(u), `vehicle.${b.status}`, 'vehicle', c.req.param('id'), b.reason, veh, b),
-    notifyStmt(c.env.DB, veh.courier_id, `vehicle:${c.req.param('id')}:${b.status}:${Date.now()}`, 'conta', b.status === 'approved' ? 'Veículo aprovado' : 'Veículo rejeitado',
-      'Consulte o estado do veículo na área de estafeta.'),
-  ]);
+  const saved = await c.env.DB.guarded(
+    c.env.DB.prepare('UPDATE vehicles SET status=?, review_note=?, capacity_kg=?, updated_at=now_iso() WHERE id=? AND updated_at=?')
+      .bind(b.status, b.reason, b.capacity_kg ?? veh.capacity_kg, c.req.param('id'), b.updated_at ?? veh.updated_at), [
+      auditStmt(c.env.DB, who(u), `vehicle.${b.status}`, 'vehicle', c.req.param('id'), b.reason, veh, b),
+      notifyStmt(c.env.DB, veh.courier_id, `vehicle:${c.req.param('id')}:${b.status}:${Date.now()}`, 'conta', b.status === 'approved' ? 'Veículo aprovado' : 'Veículo rejeitado',
+        'Consulte o estado do veículo na área de estafeta.'),
+    ]);
+  if (!saved) throw conflict('veiculo_alterado', 'Os dados do veículo mudaram. Actualize a ficha antes de decidir.');
   return c.json({ ok: true });
 });
 

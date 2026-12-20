@@ -183,7 +183,8 @@ export async function testarEcras(ctx) {
       await page.getByRole('tab',{name:'Nova conta'}).click();
       await page.getByLabel('Nome completo').fill('Rita Estafeta');
       await page.getByLabel('Telemóvel').fill('846554433');
-      await page.getByLabel('Capacidade de carga').fill('7');
+      await page.getByLabel('Propriedade').selectOption('empresa');
+      await page.getByLabel('Capacidade de carga').fill('10');
       await page.locator('[name=terms]').check();
       await page.locator('[name=consent]').check();
       if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'courier-create.png'),fullPage:true});
@@ -198,6 +199,36 @@ export async function testarEcras(ctx) {
         await page.getByRole('button',{name:/Enviar (Bilhete|Fotografia)/}).click();
         await page.getByRole('button',{name:'Anexar documento'}).waitFor();
       }
+      const vehicle = page.locator('.card').filter({has:page.getByRole('heading',{name:'Veículo',exact:true})});
+      const rejectVehicle = async () => {
+        await vehicle.getByRole('button',{name:'Rejeitar',exact:true}).click();
+        await page.getByRole('dialog').getByRole('button',{name:'Confirmar',exact:true}).click();
+        await vehicle.getByText('Rejeitado',{exact:true}).first().waitFor();
+      };
+      await rejectVehicle();
+      const session = await api('POST','/auth/login',{body:{phone:'846554433',password:'teste-conta123',app:'estafeta'}});
+      if (!session.data.token) throw new Error('Não foi possível iniciar a sessão do candidato de teste.');
+      const applicant = await open('estafeta','/estafeta/veiculo',session.data.token);
+      const mobile = applicant.page;
+      mobile.setDefaultTimeout(10000);
+      await mobile.setViewportSize({width:360,height:800});
+      await mobile.getByRole('button',{name:'Reenviar para revisão',exact:true}).click();
+      await mobile.getByText(/Veículo enviado para revisão/).waitFor();
+      await page.reload();
+      await vehicle.getByText('Pendente',{exact:true}).first().waitFor();
+      ok(await vehicle.getByText('10 kg',{exact:true}).isVisible(),'reenvio sem alterar os 10 kg chega à revisão do ADM');
+      await rejectVehicle();
+      await mobile.reload();
+      await mobile.getByRole('button',{name:'Alterar dados'}).click();
+      await mobile.getByLabel('Capacidade (kg)').fill('8,5');
+      await mobile.getByRole('button',{name:'Enviar para revisão',exact:true}).click();
+      await mobile.getByText(/Veículo enviado para revisão/).waitFor();
+      if (process.env.E2E_SHOTS) await mobile.screenshot({path:join(process.env.E2E_SHOTS,'vehicle-resubmitted.png')});
+      await mobile.reload();
+      await mobile.getByText('Em análise',{exact:true}).waitFor();
+      ok(await mobile.getByText('8.5 kg',{exact:true}).isVisible() && !applicant.errors.length && !await mobile.getByRole('alert').count(),
+        'dados corrigidos persistem no telemóvel antes da aprovação do estafeta');
+      await applicant.context.close();
       await context.close();
       const supervisor = await open('admin',path);
       const ficha = supervisor.page;
@@ -214,6 +245,7 @@ export async function testarEcras(ctx) {
         } else {
           await ficha.getByRole('dialog').getByRole('button',{name:'Aprovar e activar estafeta'}).click();
           await ficha.getByText(/Validar o documento «Fotografia»/).waitFor();
+          ok(await ficha.getByRole('dialog').getByText(/8\.5 kg/).isVisible(),'super ADM confirma a capacidade corrigida pelo candidato');
           if (process.env.E2E_SHOTS) await ficha.screenshot({path:join(process.env.E2E_SHOTS,'courier-combined.png')});
         }
       }
@@ -532,7 +564,7 @@ export async function testarEcras(ctx) {
       await page.getByRole('button', { name: 'Aprovar documento' }).click();
       await page.getByText('4 de 4 aprovados').waitFor();
       ok(await page.getByRole('button', {name:'Aprovar e activar estafeta'}).isEnabled(), 'super ADM pode validar o veículo e activar o estafeta em conjunto');
-      const motor = page.locator('tr').filter({ hasText: 'TESTE-2' });
+      const motor = page.locator('tr').filter({ hasText: 'TESTE-3' });
       await motor.getByRole('button', { name: 'Aprovar', exact: true }).click();
       ok(await page.getByRole('dialog').locator('textarea').count() === 0, 'confirmação sem motivo para veículo');
       await page.getByRole('button', { name: 'Confirmar', exact: true }).click();

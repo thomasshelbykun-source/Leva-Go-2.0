@@ -212,6 +212,11 @@ async function main() {
     ok(rejection?.body && !/undefined|null|motivo/i.test(rejection.body), 'notificação de recusa sem justificação');
     const retry = await api('POST', '/courier/apply', { token: bike.token, body: { link_type: 'independente', vehicle_kind: 'motorizada', plate: 'TESTE-2', ownership: 'particular', capacity_kg: 10, consent: true } });
     ok((await api('GET', '/courier/me', { token: bike.token })).data.application.vehicle_id === retry.data.vehicle_id, 'nova candidatura indica o seu próprio veículo');
+    const updateBike = (id, plate) => api('PATCH', '/courier/vehicles/' + id, {token:bike.token,body:{capacity_kg:9,plate}});
+    ok((await updateBike(applyBike.data.vehicle_id)).status===409,'candidato não altera o veículo de uma candidatura já encerrada');
+    ok((await updateBike(retry.data.vehicle_id,'   ')).status===400,'não se pode apagar a matrícula da motorizada');
+    ok((await updateBike(retry.data.vehicle_id,'TESTE-3')).status===200 &&
+      (await bikeView()).data.vehicles.find(v=>v.id===retry.data.vehicle_id)?.plate==='TESTE-3', 'candidato corrige a matrícula da motorizada em análise');
     ok((await api('POST', `/admin/applications/${retry.data.application_id}/review`, { token: adminToken, body: { decision: 'approved', reason: 'Tentar usar a bicicleta anterior' } })).status === 409, 'a bicicleta aprovada anteriormente não libera a candidatura da motorizada');
 
     const avail = await api('GET', '/courier/orders/available', { token: c1.token });
