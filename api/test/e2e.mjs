@@ -1,3 +1,4 @@
+import { testCourierRegistration } from './courier-registration.mjs';
 // Teste ponta a ponta (especificação, secção 12): registo Cliente → cotação → pagamento sandbox →
 // aprovação de estafeta pelo Admin → aceite atómico → recolha → entrega com código → recibo e histórico.
 // Corre a API real com uma base Postgres nova e temporária.
@@ -452,9 +453,10 @@ async function main() {
     await testarConfigPaySuite({ok,api,adminToken,admin2Token,clientToken:cli.token,workers,adminSql,dbUrl});
     await testarWallet({ok,api,BASE,adminToken,admin2Token,cli,winner,adminSql,dbUrl,workers});
     if (!workers) await testarPaySuite({ok,api,BASE,register,adminToken,admin2Token,orderBody,A,B,adminSql,dbUrl,otherCustomer:cli.token});
+    await testCourierRegistration({api, adminToken, admin2Token, cli, login, ok, PNG});
     if (process.env.E2E_SCREENS !== '0') {
       console.log('Testes de ecrã (browser)');
-      await testarEcras({ ok, api, pc, apiOrigin: `http://127.0.0.1:${PORT}`, cli, winner, adminToken, bike, reviewVehicleId: retry.data.vehicle_id, orderId, ...ids });
+      await testarEcras({ ok, api, pc, admin2Token, PNG, apiOrigin: `http://127.0.0.1:${PORT}`, cli, winner, adminToken, bike, reviewVehicleId: retry.data.vehicle_id, orderId, ...ids });
     }
   } catch (e) {
     failures++;

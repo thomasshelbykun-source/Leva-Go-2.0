@@ -1,3 +1,4 @@
+import { accountRules, accountStatements, legalVersion } from '../lib/accounts.js';
 import { Hono } from 'hono';
 import { sendEmailCode, sendOtp } from '../lib/adapters.js';
 import { addMinutes, ApiError, bad, conflict, need, normalizePhone, nowIso, one, parseJson, run, uuid, v, type AppName, type Ctx, type Env, type Role, type Vars } from '../lib/core.js';
@@ -12,20 +13,10 @@ const APP_ROLES: Record<AppName, Role[]> = {
   admin: ['admin', 'super_admin'],
 };
 
-const legalVersion = '2026-12-07';
 
 auth.post('/register/start', async (c) => {
   const body = need<{ name: string; phone: string; email?: string; password: string; consent_terms: boolean; consent_privacy: boolean; legal_version: string; app: AppName }>(await c.req.json(), {
-    name: v.str(2, 80),
-    phone: v.phone(),
-    email: (x) =>
-      x === undefined || x === null || (typeof x === 'string' && x.trim() === '') || (typeof x === 'string' && x.length <= 120 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.trim()))
-        ? null
-        : 'Indique um email válido ou deixe o campo vazio.',
-    password: passwordProblem,
-    consent_terms: (x) => (x === true ? null : 'É preciso aceitar os termos.'),
-    consent_privacy: (x) => (x === true ? null : 'É preciso aceitar a política de privacidade.'),
-    legal_version: (x) => x === legalVersion ? null : 'Actualiza a aplicação e consulta os documentos em vigor.',
+    ...accountRules,
     app: v.oneOf('cliente', 'estafeta'),
   });
   const phone = normalizePhone(body.phone)!;
@@ -60,16 +51,9 @@ async function registerAccount(c: Ctx, phone: string, p: { name: string; email: 
   const duplicate = () => conflict('conta_em_uso', 'Não foi possível criar a conta com estes dados. Entra ou recupera a palavra-passe.');
   if (await one(c.env.DB, 'SELECT 1 FROM users WHERE phone = ? OR lower(email) = ?', phone, p.email)) throw duplicate();
   const userId = uuid();
-  const now = nowIso();
   const { stmt, session } = await prepareSession(c.env.DB, userId, p.app);
-  const writes = [
-    c.env.DB.prepare('INSERT INTO users (id, phone, name, email, password_hash, phone_verified_at, consent_terms_at, consent_privacy_at, consent_terms_version, consent_privacy_version) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(
-      userId, phone, p.name, p.email, p.password_hash, verificationId && !p.email ? now : null, now, now, legalVersion, legalVersion,
-    ),
-    c.env.DB.prepare("INSERT INTO user_roles (user_id, role) VALUES (?, 'customer')").bind(userId),
-    stmt,
-  ];
-  if (verificationId) writes.push(c.env.DB.prepare('UPDATE phone_verifications SET used_at = ? WHERE id = ?').bind(now, verificationId));
+  const writes = [...accountStatements(c.env.DB, userId, phone, p, !!verificationId && !p.email), stmt];
+  if (verificationId) writes.push(c.env.DB.prepare('UPDATE phone_verifications SET used_at = ? WHERE id = ?').bind(nowIso(), verificationId));
   try {
     await c.env.DB.batch(writes);
   } catch (error) {

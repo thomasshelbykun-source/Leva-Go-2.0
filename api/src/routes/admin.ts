@@ -1,3 +1,6 @@
+import { accountRules, accountStatements } from '../lib/accounts.js';
+import { attachDocument, submitApplication } from '../lib/courier-registration.js';
+import { hashPassword } from '../lib/crypto.js';
 import { cleanName, nameKey } from '../../../shared/bairros.js';
 import { paySuiteAdminStatus, paySuiteConfig, sealPaySuite } from '../lib/paysuite-config.js';
 import type { Db, Stmt } from '../lib/db.js';
@@ -153,6 +156,41 @@ r.post('/customers/:id/status', async (c) => {
 });
 
 // ------------------------------------------------------------------ 04 Estafetas
+r.post('/couriers', async (c) => {
+  const actor = admin(c);
+  const db = c.env.DB;
+  const body = await c.req.json();
+  const request = need<{account: 'new' | 'existing'; phone: string}>(body, {account: v.oneOf('new','existing'), phone: v.phone()});
+  const phone = normalizePhone(request.phone)!;
+  const existing = await one<{id: string; status: string}>(db, 'SELECT id, status FROM users WHERE phone=?', phone);
+  if (request.account === 'existing') {
+    if (!existing || existing.status !== 'active') throw notFound('Não há conta activa com este número.');
+    if (actor.id === existing.id) throw forbidden('Não pode registar-se a si próprio neste painel.');
+    return c.json(await submitApplication(db, existing.id, body, actor), 201);
+  }
+  if (existing) throw conflict('conta_em_uso', 'Já existe uma conta com este número. Escolha «Conta existente».');
+  const account = need<{name: string; email?: string; password: string; phone: string; consent_terms: boolean;
+    consent_privacy: boolean; legal_version: string}>(body, accountRules);
+  const id = uuid();
+  const writes = accountStatements(db, id, phone, {
+    name: account.name, email: account.email?.toLowerCase() || null, password_hash: await hashPassword(account.password),
+  });
+  try {
+    return c.json(await submitApplication(db, id, body, actor, writes), 201);
+  } catch (e) {
+    if ((e as {code?: string}).code === '23505') throw conflict('conta_em_uso', 'O telemóvel ou e-mail já consta de outra conta.');
+    throw e;
+  }
+});
+
+r.post('/couriers/:userId/documents', async (c) => {
+  const actor = admin(c);
+  const id = c.req.param('userId');
+  if (id === actor.id) throw forbidden('Use a área de estafeta para enviar os seus documentos.');
+  if (!await one(c.env.DB, 'SELECT 1 FROM courier_profiles WHERE user_id=?', id)) throw notFound('Estafeta não encontrado.');
+  return c.json(await attachDocument(c.env.DB, id, await c.req.formData(), actor), 201);
+});
+
 r.get('/couriers', async (c) => {
   admin(c);
   const apps = await all(
@@ -201,40 +239,84 @@ r.get('/documents/:id/file', async (c) => {
 r.post('/documents/:id/review', async (c) => {
   const u = admin(c);
   const b = need<{ status: 'approved' | 'rejected'; reason?: string }>(await c.req.json(), { status: v.oneOf('approved', 'rejected'), ...reasonRule });
-  const doc = await one<{ courier_id: string }>(c.env.DB, 'SELECT courier_id FROM courier_documents WHERE id = ?', c.req.param('id'));
+  const id = c.req.param('id');
+  const db = c.env.DB;
+  const doc = await one<{ courier_id: string; status: string; kind: string }>(db, 'SELECT courier_id, status, kind FROM courier_documents WHERE id = ?', id);
   if (!doc) throw notFound();
   if (doc.courier_id === u.id) throw forbidden('Não pode rever os seus próprios documentos.');
-  await c.env.DB.batch([
-    c.env.DB.prepare('UPDATE courier_documents SET status = ? WHERE id = ?').bind(b.status, c.req.param('id')),
-    auditStmt(c.env.DB, who(u), `document.${b.status}`, 'courier_document', c.req.param('id'), b.reason),
-  ]);
-  return c.json({ ok: true });
+  if (doc.status !== b.status) {
+    const changed = await db.guarded(
+      db.prepare('UPDATE courier_documents SET status=? WHERE id=? AND status=?').bind(b.status, id, doc.status),
+      [auditStmt(db, who(u), `document.${b.status}`, 'courier_document', id, b.reason, {status: doc.status}, {status: b.status, kind: doc.kind})],
+    );
+    if (!changed) throw conflict('documento_alterado', 'Outra pessoa já reviu o documento. Actualize a ficha.');
+  }
+  return c.json({ ok: true, id, status: b.status });
 });
 
 /** Aprovação humana da candidatura. Quem se candidata não se pode aprovar a si próprio. */
 r.post('/applications/:id/review', async (c) => {
   const u = admin(c);
-  const b = need<{ decision: 'approved' | 'rejected'; reason?: string; zone_id?: string }>(await c.req.json(), { decision: v.oneOf('approved', 'rejected'), ...reasonRule, zone_id: v.optStr(64) });
-  const app = await one<{ id: string; user_id: string; status: string; link_type: string }>(c.env.DB, 'SELECT * FROM courier_applications WHERE id = ?', c.req.param('id'));
+  const db = c.env.DB;
+  const b = need<{ decision: 'approved' | 'rejected'; reason?: string; zone_id?: string; approve_vehicle_id?: string; vehicle_status?: string; approve_document_id?: string }>(
+    await c.req.json(), {decision: v.oneOf('approved','rejected'), ...reasonRule, zone_id: v.optStr(64),
+      approve_vehicle_id: v.optStr(64), vehicle_status: v.optStr(16), approve_document_id: v.optStr(64)});
+  const app = await one<{ id: string; user_id: string; status: string; vehicle_id: string | null }>(
+    db, 'SELECT id,user_id,status,vehicle_id FROM courier_applications WHERE id=?', c.req.param('id'));
   if (!app) throw notFound();
   if (app.user_id === u.id) throw forbidden('Não pode rever a sua própria candidatura.');
   if (app.status !== 'pending') throw conflict('ja_revista', 'Esta candidatura já foi revista.');
   const now = nowIso();
-  const stmts = [
-    c.env.DB.prepare('UPDATE courier_applications SET status = ?, reviewer_id = ?, review_note = ?, reviewed_at = ? WHERE id = ?').bind(b.decision, u.id, b.reason, now, app.id),
-    auditStmt(c.env.DB, who(u), `courier_application.${b.decision}`, 'courier_application', app.id, b.reason),
-  ];
-  if (b.decision === 'approved') {
-    stmts.push(
-      c.env.DB.prepare("UPDATE courier_profiles SET status = 'active', approved_at = ?, zone_id = COALESCE(?, zone_id), updated_at = ? WHERE user_id = ?").bind(now, b.zone_id ?? null, now, app.user_id),
-      c.env.DB.prepare("INSERT INTO user_roles (user_id, role, granted_by) VALUES (?, 'courier', ?) ON CONFLICT DO NOTHING").bind(app.user_id, u.id),
-      notifyStmt(c.env.DB, app.user_id, `courier_app:${app.id}:approved`, 'conta', 'Candidatura aprovada', 'Bem-vindo à LevaGo! Confirme que o veículo está aprovado e fique online.'),
+  const approve = b.decision === 'approved';
+  const together = !!b.approve_vehicle_id;
+  const lastDoc = b.approve_document_id;
+  if ((together || lastDoc) && !u.roles.includes('super_admin')) throw forbidden('Só o super ADM pode confirmar várias decisões em conjunto.');
+  if (lastDoc && !approve) throw bad('documento', 'A aprovação conjunta exige uma decisão de aprovação.');
+  if (together && (!approve || b.approve_vehicle_id !== app.vehicle_id || !['pending','rejected'].includes(b.vehicle_status ?? ''))) {
+    throw bad('veiculo', 'Confira o veículo indicado nesta candidatura.');
+  }
+  const review = db.prepare(`UPDATE courier_applications SET status=?,reviewer_id=?,review_note=?,reviewed_at=?
+    WHERE id=? AND status='pending'`).bind(b.decision, u.id, b.reason, now, app.id);
+  const writes = [auditStmt(db, who(u), `courier_application.${b.decision}`, 'courier_application', app.id, b.reason)];
+  // Tudo na mesma transacção. A base volta a confirmar os documentos e o veículo da candidatura.
+  let guard = review;
+  if (approve) {
+    if (b.zone_id && !await one(db, "SELECT 1 FROM service_zones WHERE id=? AND kind='coverage' AND active=1", b.zone_id)) {
+      throw bad('zona', 'Escolha uma zona de cobertura activa.');
+    }
+    // Só permitir a revisão conjunta do último documento em falta. O ID tem de pertencer
+    // ao estafeta e, no caso do livrete, ao veículo desta candidatura.
+    const documentGuard = lastDoc ? `AND EXISTS (
+      SELECT 1 FROM courier_documents d WHERE d.id=? AND d.courier_id=a.user_id AND d.status='pending'
+        AND (d.kind<>'livrete' OR d.vehicle_id=v.id)
+        AND courier_missing_documents(a.user_id,v.id,v.kind) = ARRAY[d.kind]
+        FOR UPDATE OF d)` : '';
+    guard = db.prepare(`UPDATE courier_profiles SET status='active', approved_at=?, zone_id=COALESCE(?,zone_id), updated_at=?
+      WHERE user_id=? AND status='pending' AND EXISTS (
+        SELECT 1 FROM courier_applications a JOIN vehicles v ON v.id=a.vehicle_id AND v.courier_id=a.user_id
+        JOIN users u ON u.id=a.user_id
+        WHERE a.id=? AND a.user_id=? AND a.status='pending' AND u.status='active' AND v.id=?
+          AND v.status=? ${documentGuard} FOR UPDATE OF a,v)`)
+      .bind(now, b.zone_id || null, now, app.user_id, app.id, app.user_id, app.vehicle_id, together ? b.vehicle_status : 'approved',
+        ...(lastDoc ? [lastDoc] : []));
+    if (lastDoc) writes.push(
+      db.prepare("UPDATE courier_documents SET status='approved' WHERE id=? AND courier_id=?").bind(lastDoc, app.user_id),
+      auditStmt(db, who(u), 'document.approved', 'courier_document', lastDoc, null, {status:'pending'}, {status:'approved', application_id:app.id}),
+    );
+    if (together) writes.push(
+      db.prepare("UPDATE vehicles SET status='approved',review_note=NULL,updated_at=? WHERE id=? AND courier_id=?").bind(now, app.vehicle_id, app.user_id),
+      auditStmt(db, who(u), 'vehicle.approved', 'vehicle', app.vehicle_id!, null, {status: b.vehicle_status}, {status:'approved', application_id:app.id}),
+    );
+    writes.push(
+      review,
+      db.prepare("INSERT INTO user_roles (user_id, role, granted_by) VALUES (?, 'courier', ?) ON CONFLICT DO NOTHING").bind(app.user_id, u.id),
+      notifyStmt(db, app.user_id, `courier_app:${app.id}:approved`, 'conta', 'Candidatura aprovada', 'O teu registo de estafeta está activo. Já podes ficar online.'),
     );
   } else {
-    stmts.push(notifyStmt(c.env.DB, app.user_id, `courier_app:${app.id}:rejected`, 'conta', 'Candidatura não aprovada', 'Pode apresentar uma nova candidatura na área de estafeta.'));
+    writes.push(notifyStmt(db, app.user_id, `courier_app:${app.id}:rejected`, 'conta', 'Candidatura não aprovada', 'Pode apresentar uma nova candidatura na área de estafeta.'));
   }
-  await c.env.DB.batch(stmts);
-  return c.json({ ok: true });
+  if (!await db.guarded(guard, writes)) throw conflict('revisao_alterada', 'A candidatura ou o veículo já não estão no estado esperado. Actualize a ficha e confira a aprovação do veículo.');
+  return c.json({ ok: true, status: b.decision, active: approve });
 });
 
 r.post('/vehicles/:id/review', async (c) => {

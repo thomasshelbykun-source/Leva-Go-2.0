@@ -1,3 +1,4 @@
+import { CourierUpload } from '../shared/CourierUpload';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CATEGORIES, DOCS, dateTime, lbl, km, mt, PAY_METHOD, SERVICE, STATUS_LABEL, todayMaputo } from '../shared/format';
@@ -5,7 +6,7 @@ import { Icon } from '../shared/brand';
 import { MapView } from '../shared/map';
 import { useSession } from '../shared/session';
 import { Badge, Button, Card, Confirm, ErrorBox, Field, KV, Loaded, Notice, Page, StatusBadge, Timeline, useLoad } from '../shared/ui';
-import { CourierDocuments } from './CourierDocuments';
+import { CourierDocuments, type CourierDocument } from './CourierDocuments';
 import { Bars, download, Stat, Table } from './common';
 
 // ------------------------------------------------------------------ 02 Painel
@@ -206,7 +207,7 @@ export function Couriers() {
   const { api } = useSession();
   const q = useLoad(() => api.get('/admin/couriers'), []);
   return (
-    <Page title="Estafetas" wide>
+    <Page title="Estafetas" wide actions={<Link className="btn btn-primary" to="/admin/estafetas/novo">Registar estafeta</Link>}>
       <Loaded q={q}>
         {(d) => (
           <div className="stack">
@@ -234,11 +235,16 @@ export function Couriers() {
   );
 }
 
-type Dlg = { title: string; path: string; body: Record<string, unknown>; danger?: boolean; extra?: 'capacity' | 'adjust' } | null;
+type Dlg = { title: string; text?: string; path: string; body: Record<string, unknown>; danger?: boolean; extra?: 'capacity' | 'adjust' } | null;
 
 export function CourierDetail() {
   const { id } = useParams();
-  const { api } = useSession();
+  const { api, me } = useSession();
+  const own = me?.id === id;
+  const superAdmin = me?.roles.includes('super_admin');
+  const [params, setParams] = useSearchParams();
+  const [message, setMessage] = useState(params.has('registado') ? 'Candidatura registada. Falta anexar e rever os documentos.' : '');
+  const [uploading, setUploading] = useState(false);
   const q = useLoad(() => api.get(`/admin/couriers/${id}`), [id]);
   const zones = useLoad(() => api.get<any[]>('/admin/zones'), []);
   const [dlg, setDlg] = useState<Dlg>(null);
@@ -250,15 +256,53 @@ export function CourierDetail() {
         {(d) => {
           const pendingApp = d.applications.find((a: any) => a.status === 'pending');
           const appVehicle = d.vehicles.find((v: any) => v.id === pendingApp?.vehicle_id);
-          const canApprove = appVehicle?.status === 'approved' && appVehicle.missing_docs?.length === 0;
+          const missing = (appVehicle?.missing_docs ?? []).map((k: string) => DOCS[k]).join(', ');
+          const checked = !!appVehicle && !missing;
+          const canApprove = checked && appVehicle.status === 'approved';
+          const together = superAdmin && checked && !canApprove;
+          const rejectedVehicle = appVehicle?.status === 'rejected';
+          const confirmActivation = (lastDoc?: CourierDocument) => {
+            const includeVehicle = appVehicle.status !== 'approved';
+            const confirm = [
+              lastDoc && `Validar o documento «${DOCS[lastDoc.kind]}».`,
+              includeVehicle && `Aprovar o veículo ${[lbl(appVehicle.kind), appVehicle.plate].filter(Boolean).join(' ')} (${appVehicle.capacity_kg} kg).`,
+              rejectedVehicle && 'Esta decisão substitui a rejeição anterior do veículo.',
+              `Activar a conta de estafeta de ${d.user.name}.`,
+            ];
+            setDlg({
+              title: includeVehicle || lastDoc ? 'Aprovar e activar estafeta' : 'Aprovar candidatura',
+              text: confirm.filter(Boolean).join(' '),
+              path: `/admin/applications/${pendingApp.id}/review`,
+              body: { decision: 'approved', zone_id: zone || undefined,
+                ...(includeVehicle && {approve_vehicle_id: appVehicle.id, vehicle_status: appVehicle.status}),
+                ...(lastDoc && {approve_document_id: lastDoc.id}) },
+            });
+          };
           return (
             <div className="stack">
               <Card className="candidate-intro"><h2>{d.user.name}</h2>
                 <span>{[pendingApp && lbl(pendingApp.link_type), appVehicle && lbl(appVehicle.kind), appVehicle?.plate].filter(Boolean).join(' · ') || lbl(d.profile?.status)}</span>
               </Card>
-              <CourierDocuments documents={d.documents} vehicles={d.vehicles} vehicle={appVehicle}
-                onReview={(doc, status) => setDlg({ title: status === 'approved' ? 'Aprovar documento' : 'Rejeitar documento',
-                  path: `/admin/documents/${doc.id}/review`, body: { status }, danger: status === 'rejected' })} />
+              {message && <div role="status"><Notice tone="ok">{message}</Notice></div>}
+              {q.error && <ErrorBox error={q.error} retry={() => q.reload()} />}
+              <CourierDocuments documents={d.documents} vehicles={d.vehicles} vehicle={appVehicle} own={own}
+                onActivate={superAdmin && !own && pendingApp && appVehicle ? confirmActivation : undefined}
+                onReview={async (doc, status) => {
+                  const saved = await api.post(`/admin/documents/${doc.id}/review`, { status });
+                  if (!saved.ok || saved.status !== status) throw new Error('A decisão não foi confirmada. Actualize a ficha.');
+                  await q.reload();
+                  setMessage(`${DOCS[doc.kind]} · ${lbl(status)}. A decisão ficou registada.`);
+                }} />
+              {!own && d.profile && <Card className="stack">
+                <Button kind="secondary" onClick={() => setUploading(!uploading)}>{uploading ? 'Fechar envio' : 'Anexar documento'}</Button>
+                {uploading && <CourierUpload path={`/admin/couriers/${id}/documents`} vehicles={d.vehicles} vehicle={appVehicle} documents={d.documents}
+                  onSent={async kind => {
+                    await q.reload();
+                    setUploading(false);
+                    if (params.has('registado')) setParams({}, { replace: true });
+                    setMessage(`Recebemos o ficheiro de ${DOCS[kind]}. Escolha «Rever» para conferir o documento.`);
+                  }} />}
+              </Card>}
               <Card>
                 <div className="row-between"><h2>{d.vehicles.length === 1 ? 'Veículo' : 'Veículos'}</h2>
                   {appVehicle && <Badge tone={canApprove ? 'ok' : 'muted'}>{appVehicle.missing_docs.length ? 'Aguarda os documentos' : lbl(appVehicle.status)}</Badge>}</div>
@@ -267,29 +311,36 @@ export function CourierDetail() {
                   rows={d.vehicles.map((v: any) => [
                     lbl(v.kind), v.plate ?? '—', `${v.capacity_kg} kg`, lbl(v.ownership), lbl(v.status), v.missing_docs.map((k: string) => DOCS[k]).join(', ') || 'Todos aprovados',
                     <span className="row-end">
-                      <button className="link" disabled={v.missing_docs.length > 0} onClick={() => { setNum(String(v.capacity_kg)); setDlg({ title: 'Aprovar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'approved' }, extra: 'capacity' }); }}>Aprovar</button>
-                      <button className="link danger" onClick={() => setDlg({ title: 'Rejeitar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'rejected' }, danger: true })}>Rejeitar</button>
+                      <button className="link" disabled={own || v.missing_docs.length > 0 || v.status === 'approved'} onClick={() => { setNum(String(v.capacity_kg)); setDlg({ title: 'Aprovar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'approved' }, extra: 'capacity' }); }}>Aprovar</button>
+                      <button className="link danger" disabled={own || v.status === 'rejected'} onClick={() => setDlg({ title: 'Rejeitar veículo', path: `/admin/vehicles/${v.id}/review`, body: { status: 'rejected' }, danger: true })}>Rejeitar</button>
                     </span>,
                   ])}
                 />
               </Card>
               {pendingApp && (
                 <Card className="stack">
-                  <div className="row-between"><h2>Aprovar candidatura</h2><Badge tone={canApprove ? 'ok' : 'muted'}>{canApprove ? 'Pronta para decisão' : 'Aguarda o veículo'}</Badge></div>
-                  <p className="small">{canApprove ? 'Documentos e veículo aprovados. Pode decidir a candidatura.' : 'A aprovação fica disponível depois de aprovar os documentos obrigatórios e o veículo desta candidatura.'}</p>
+                  <div className="row-between"><h2>Aprovar candidatura</h2><Badge tone={canApprove || together ? 'ok' : 'muted'}>
+                    {canApprove ? 'Pronta para decisão' : !checked ? 'Por validar' : together ? 'Confirmar veículo' : 'Aguarda o veículo'}
+                  </Badge></div>
+                  {missing && <p>Falta aprovar: <strong>{missing}</strong>. Anexe o que falta ou escolha «Rever» nos documentos enviados.</p>}
+                  {rejectedVehicle && <Notice tone="warn">Este veículo foi rejeitado. Confirme que já reúne as condições para circular antes de o aprovar.</Notice>}
+                  {!appVehicle && <Notice tone="warn">A candidatura está sem veículo associado.</Notice>}
+                  {checked && <p>{canApprove ? 'Documentos e veículo aprovados.' : together ? 'A confirmação aprova também o veículo desta candidatura.' : 'Aprove primeiro o veículo desta candidatura.'} A aprovação final activa o estafeta.</p>}
                   <Field label="Zona de trabalho (opcional)">
                     <select value={zone} onChange={(e) => setZone(e.target.value)}>
                       <option value="">—</option>
-                      {(zones.data ?? []).filter((z) => z.kind === 'coverage').map((z) => (
+                      {(zones.data ?? []).filter((z) => z.kind === 'coverage' && z.active).map((z) => (
                         <option key={z.id} value={z.id}>
                           {z.name}
                         </option>
                       ))}
                     </select>
                   </Field>
-                  <div className="row-end">
-                    <Button kind="danger" onClick={() => setDlg({ title: 'Rejeitar candidatura', path: `/admin/applications/${pendingApp.id}/review`, body: { decision: 'rejected' }, danger: true })}>Rejeitar</Button>
-                    <Button disabled={!canApprove} onClick={() => setDlg({ title: 'Aprovar candidatura', path: `/admin/applications/${pendingApp.id}/review`, body: { decision: 'approved', zone_id: zone || undefined } })}>Aprovar</Button>
+                  <div className="row-end wrap">
+                    <Button kind="danger" disabled={own} onClick={() => setDlg({ title: 'Rejeitar candidatura', path: `/admin/applications/${pendingApp.id}/review`, body: { decision: 'rejected' }, danger: true })}>Rejeitar</Button>
+                    <Button disabled={own || (!canApprove && !together)} onClick={() => confirmActivation()}>
+                      {together ? 'Aprovar e activar estafeta' : 'Aprovar'}
+                    </Button>
                   </div>
                 </Card>
               )}
@@ -323,6 +374,7 @@ export function CourierDetail() {
               {dlg && (
                 <Confirm
                   title={dlg.title}
+                  text={dlg.text}
                   reasonLabel={dlg.path === '/admin/payouts' ? 'Referência do pagamento (M-Pesa, banco…)' : undefined}
                   danger={dlg.danger}
                   onClose={() => setDlg(null)}
@@ -331,8 +383,10 @@ export function CourierDetail() {
                     if (dlg.path === '/admin/payouts') body.reference = reference;
                     if (dlg.extra === 'capacity') body.capacity_kg = Number(num.replace(',', '.'));
                     if (dlg.extra === 'adjust') body.adjustment_cents = Math.round(Number(num.replace(',', '.')) * 100);
-                    await api.post(dlg.path, body);
+                    const saved = await api.post(dlg.path, body);
                     await q.reload();
+                    if (params.has('registado')) setParams({}, { replace: true });
+                    setMessage(saved.active ? 'Estafeta aprovado e registado. A conta está activa e já pode ficar online.' : 'Decisão registada.');
                     return true;
                   }}
                 >

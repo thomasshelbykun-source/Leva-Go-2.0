@@ -1,3 +1,4 @@
+import { RegisterCourier } from './RegisterCourier';
 import { lazy, useEffect, useRef, useState } from 'react';
 import { NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { Avatar, Icon, Logo, type IconName } from '../shared/brand';
@@ -144,6 +145,7 @@ export default function AdminApp() {
           <Route path="clientes" element={<Customers />} />
           <Route path="clientes/:id" element={<CustomerDetail />} />
           <Route path="estafetas" element={<Couriers />} />
+          <Route path="estafetas/novo" element={<RegisterCourier />} />
           <Route path="estafetas/:id" element={<CourierDetail />} />
           <Route path="subscricoes" element={<Subscriptions />} />
           <Route path="pagamentos" element={<Payments />} />

@@ -1,3 +1,4 @@
+import { attachDocument, submitApplication } from '../lib/courier-registration.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
 import { all, bad, conflict, files, forbidden, getSetting, need, notFound, nowIso, one, parseJson, run, uuid, v, type Env, type Vars } from '../lib/core.js';
@@ -8,7 +9,6 @@ import { auditStmt, earningStmt, guardedBatch, loadHours, notifyStmt, requireRol
 
 const r = new Hono<{ Bindings: Env; Variables: Vars }>();
 
-const ALLOWED_UPLOADS = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // limite de 4 MB por ficheiro
 
 async function courierState(db: Db, userId: string) {
@@ -38,51 +38,12 @@ async function requireActiveCourier(c: Parameters<typeof requireRole>[0]) {
 // ------------------------------------------------------------------ Candidatura
 r.post('/apply', async (c) => {
   const u = requireRole(c, 'customer', 'courier');
-  const b = need<{ link_type: 'proprio' | 'independente'; vehicle_kind: 'bicicleta' | 'motorizada'; plate?: string; ownership: 'empresa' | 'particular'; capacity_kg: number; consent: boolean }>(
-    await c.req.json(),
-    {
-      link_type: v.oneOf('proprio', 'independente'),
-      vehicle_kind: v.oneOf('bicicleta', 'motorizada'),
-      plate: v.optStr(20),
-      ownership: v.oneOf('empresa', 'particular'),
-      capacity_kg: v.num(0.5, 15),
-      consent: (x) => (x === true ? null : 'É preciso aceitar a verificação de documentos.'),
-    },
-  );
-  if (b.vehicle_kind === 'motorizada' && !b.plate) throw bad('matricula', 'Indique a matrícula da motorizada.');
-  const pending = await one(c.env.DB, "SELECT 1 FROM courier_applications WHERE user_id = ? AND status IN ('pending','approved')", u.id);
-  if (pending) throw conflict('candidatura_existe', 'Já tem uma candidatura em análise ou aprovada.');
-  const appId = uuid();
-  const vehicleId = uuid();
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      `INSERT INTO courier_profiles (user_id, link_type, status) VALUES (?,?, 'pending')
-       ON CONFLICT(user_id) DO UPDATE SET link_type = excluded.link_type, updated_at = excluded.updated_at`,
-    ).bind(u.id, b.link_type),
-    c.env.DB.prepare('INSERT INTO vehicles (id, courier_id, kind, plate, ownership, capacity_kg) VALUES (?,?,?,?,?,?)').bind(vehicleId, u.id, b.vehicle_kind, b.plate ?? null, b.ownership, b.capacity_kg),
-    c.env.DB.prepare('INSERT INTO courier_applications (id, user_id, link_type, vehicle_id) VALUES (?,?,?,?)').bind(appId, u.id, b.link_type, vehicleId),
-  ]);
-  return c.json({ application_id: appId, vehicle_id: vehicleId, status: 'pending' }, 201);
+  return c.json(await submitApplication(c.env.DB, u.id, await c.req.json()), 201);
 });
 
-/** Upload privado de documentos (guardados na base de dados). Os ficheiros só são lidos por URL autorizado. */
 r.post('/documents', async (c) => {
   const u = requireRole(c, 'customer', 'courier');
-  const form = await c.req.formData();
-  const file = form.get('file') as unknown as File | null;
-  const kind = String(form.get('kind') ?? '');
-  const vehicleId = form.get('vehicle_id') ? String(form.get('vehicle_id')) : null;
-  if (!['bi', 'carta_conducao', 'livrete', 'seguro', 'foto', 'outro'].includes(kind)) throw bad('tipo', 'Tipo de documento inválido.');
-  if (!file || typeof file.stream !== 'function') throw bad('ficheiro', 'Escolha um ficheiro.');
-  if (!ALLOWED_UPLOADS.includes(file.type)) throw bad('ficheiro', 'Use JPG, PNG, WEBP ou PDF.');
-  if (file.size > MAX_UPLOAD_BYTES) throw bad('ficheiro', 'O ficheiro tem mais de 4 MB.');
-  if (kind === 'livrete' && !vehicleId) throw bad('veiculo', 'Seleccione a motorizada deste livrete.');
-  if (vehicleId && !(await one(c.env.DB, 'SELECT 1 FROM vehicles WHERE id = ? AND courier_id = ?', vehicleId, u.id))) throw notFound('Veículo não encontrado.');
-  const id = uuid();
-  const key = `couriers/${u.id}/docs/${id}`;
-  await files(c.env).put(key, await file.arrayBuffer(), file.type);
-  await run(c.env.DB, 'INSERT INTO courier_documents (id, courier_id, vehicle_id, kind, r2_key, content_type) VALUES (?,?,?,?,?,?)', id, u.id, vehicleId, kind, key, file.type);
-  return c.json({ id, kind, status: 'pending' }, 201);
+  return c.json(await attachDocument(c.env.DB, u.id, await c.req.formData()), 201);
 });
 
 r.get('/me', async (c) => {

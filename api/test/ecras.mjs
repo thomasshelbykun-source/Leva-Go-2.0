@@ -172,6 +172,60 @@ export async function testarEcras(ctx) {
       ok(!errors.length,'carteira sem erros em '+app);
       await context.close();
     }
+    console.log('Registo assistido e aprovação de estafetas no telemóvel');
+    {
+      const { page, context, errors } = await open('admin', '/admin/estafetas', ctx.admin2Token);
+      page.setDefaultTimeout(12000);
+      await page.setViewportSize({width:360,height:800});
+      await page.getByRole('link',{name:'Registar estafeta'}).click();
+      await page.getByRole('tab',{name:'Conta existente'}).click();
+      ok(await page.locator('input[name=password]').count()===0,'o ADM não pede a palavra-passe de uma conta existente');
+      await page.getByRole('tab',{name:'Nova conta'}).click();
+      await page.getByLabel('Nome completo').fill('Rita Estafeta');
+      await page.getByLabel('Telemóvel').fill('846554433');
+      await page.getByLabel('Capacidade de carga').fill('7');
+      await page.locator('[name=terms]').check();
+      await page.locator('[name=consent]').check();
+      if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'courier-create.png'),fullPage:true});
+      await page.locator('input[name=password]').fill('teste-conta123');
+      await page.getByRole('button',{name:'Registar e abrir ficha'}).click();
+      await page.getByText('0 de 2 aprovados').waitFor();
+      const path = new URL(page.url()).pathname;
+      for (const kind of ['bi','foto']) {
+        await page.getByRole('button',{name:'Anexar documento'}).click();
+        ok(await page.getByLabel('Tipo de documento').inputValue()===kind, 'tipo sugerido no registo assistido: '+kind);
+        await page.locator('input[type=file]').setInputFiles({name:'teste.png',mimeType:'image/png',buffer:ctx.PNG});
+        await page.getByRole('button',{name:/Enviar (Bilhete|Fotografia)/}).click();
+        await page.getByRole('button',{name:'Anexar documento'}).waitFor();
+      }
+      await context.close();
+      const supervisor = await open('admin',path);
+      const ficha = supervisor.page;
+      ficha.setDefaultTimeout(12000);
+      await ficha.setViewportSize({width:360,height:800});
+      for (const [i,label] of ['Bilhete de identidade','Fotografia'].entries()) {
+        await ficha.getByRole('button',{name:'Rever '+label}).click();
+        await ficha.getByRole('dialog').locator('img').waitFor();
+        if (i === 0) {
+          await ficha.getByRole('button',{name:'Aprovar documento'}).click();
+          await ficha.getByText('1 de 2 aprovados').waitFor();
+          await ficha.reload();
+          await ficha.getByText('1 de 2 aprovados').waitFor();
+        } else {
+          await ficha.getByRole('dialog').getByRole('button',{name:'Aprovar e activar estafeta'}).click();
+          await ficha.getByText(/Validar o documento «Fotografia»/).waitFor();
+          if (process.env.E2E_SHOTS) await ficha.screenshot({path:join(process.env.E2E_SHOTS,'courier-combined.png')});
+        }
+      }
+      await ficha.getByRole('button',{name:'Confirmar',exact:true}).click();
+      await ficha.getByText(/Estafeta aprovado e registado/).waitFor();
+      await ficha.reload();
+      await ficha.getByRole('button',{name:'Suspender', exact:true}).waitFor();
+      ok(await ficha.locator('.document-row').getByText('Aprovado',{exact:true}).count()===2,'aprovação conjunta deixa ambos os documentos aprovados na ficha');
+      if (process.env.E2E_SHOTS) await ficha.screenshot({path:join(process.env.E2E_SHOTS,'courier-active.png'),fullPage:true});
+      ok(await ficha.evaluate(()=>document.documentElement.scrollWidth<=innerWidth) && !errors.length && !supervisor.errors.length,'registo pelo ADM e activação pelo super ADM persistem ao reabrir a ficha');
+      await supervisor.context.close();
+    }
     console.log('Bairro só com nome, pesquisa no Android e entrega no mesmo bairro');
     {
       const created = await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Floresta   Teste' } });
@@ -474,11 +528,10 @@ export async function testarEcras(ctx) {
       ok(await decision.isDisabled(), 'candidatura aguarda os documentos do veículo certo');
       await page.getByRole('button', { name: 'Rever Livrete' }).click();
       await page.waitForFunction(() => document.querySelector('.pdf-sheet canvas')?.width > 300 && !document.querySelector('.pdf-sheet p'));
+      ok(await page.getByRole('dialog').locator('textarea').count() === 0, 'aprovação sem motivo para documento');
       await page.getByRole('button', { name: 'Aprovar documento' }).click();
-      ok(await page.getByRole('dialog').locator('textarea').count() === 0, 'confirmação sem motivo para documento');
-      await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
       await page.getByText('4 de 4 aprovados').waitFor();
-      ok(await decision.isDisabled(), 'quatro documentos aprovados ainda exigem vistoria do veículo');
+      ok(await page.getByRole('button', {name:'Aprovar e activar estafeta'}).isEnabled(), 'super ADM pode validar o veículo e activar o estafeta em conjunto');
       const motor = page.locator('tr').filter({ hasText: 'TESTE-2' });
       await motor.getByRole('button', { name: 'Aprovar', exact: true }).click();
       ok(await page.getByRole('dialog').locator('textarea').count() === 0, 'confirmação sem motivo para veículo');

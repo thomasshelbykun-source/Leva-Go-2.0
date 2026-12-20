@@ -87,7 +87,15 @@
 .document-row > div { flex: 1; }
 .document-row small { display: block; }
 .doc-open { min-height: 40px; padding: .3rem .65rem; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--orange-ink); font: inherit; font-weight: 600; cursor: pointer; }
-.document-viewer { width: min(760px, 100%); }
+.courier-register { max-width: 640px; margin-inline: auto; }
+.courier-register .tab { flex: 1; }
+.document-viewer { width: min(760px, 100%); max-width: calc(100vw - 2rem); max-height: 92dvh; }
+.doc-preview { overflow: auto; min-height: 5rem; }
+.doc-review { display: flex; gap: .6rem; flex-wrap: wrap-reverse; }
+.doc-review .btn { flex: 1 1 175px; }
+.document-row > div { min-width: 7rem; overflow-wrap: anywhere; }
+.document-card .row-between { flex-wrap: wrap; }
+.admin-shell input[type=file] { min-width: 0; max-width: 100%; }
 .document-viewer img, .pdf-sheet canvas { display: block; max-width: 100%; max-height: 62dvh; object-fit: contain; margin: .5rem auto; }
 @media (max-width: 959px) {
   .admin-shell:not(.menu-open) aside { visibility: hidden; }

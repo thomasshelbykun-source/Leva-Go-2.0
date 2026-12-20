@@ -41,6 +41,13 @@ Sem saldo, com subscrição pendente ou expirada, ou fora das condições do pac
 
 Em **Admin → Tarifas**, edite as duas modalidades, simule os valores e publique a nova versão aprovada. A tabela de teste não activa cobranças em produção. A migração `0013_viagens_incluidas.sql` permite usar o pacote mesmo numa instalação sem qualquer versão publicada. Os pedidos e pagamentos anteriores mantêm o seu histórico.
 
+## Registar e activar um estafeta
+
+1. Em **Admin → Estafetas → Registar estafeta**, crie uma conta ou indique o telemóvel de uma conta existente. A associação mantém a palavra-passe actual.
+2. Na ficha, use **Anexar documento** e confira o tipo de cada ficheiro. Para uma bicicleta são necessários BI e fotografia. Para uma motorizada são ainda necessários carta de condução e livrete da própria motorizada.
+3. Abra **Rever** em cada documento. A aprovação individual grava a decisão sobre esse ficheiro. Um segundo BI não substitui a fotografia.
+4. Ao rever o último documento obrigatório, o super ADM pode escolher **Aprovar e activar estafeta**. Confira o veículo antes de confirmar, em especial se tiver sido rejeitado. A operação valida o documento, aprova o veículo e activa a conta numa só transacção. Também é possível concluir a aprovação pela ficha depois de validar os documentos separadamente.
+
 ## Primeiro administrador
 
 1. Crie uma conta normal no site, em `/cliente/registo`.
