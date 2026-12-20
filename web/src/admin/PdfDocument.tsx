@@ -5,7 +5,7 @@ import { Button } from '../shared/ui';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
-export default function PdfDocument({ file }: { file: Blob }) {
+export default function PdfDocument({ file, onReady }: { file: Blob; onReady: (ok: boolean) => void }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [page, setPage] = useState(1);
   const [failed, setFailed] = useState(false);
@@ -24,6 +24,7 @@ export default function PdfDocument({ file }: { file: Blob }) {
   }, [file]);
   useEffect(() => {
     if (!pdf) return;
+    onReady(false);
     let active = true;
     let render: RenderTask | undefined;
     (async () => {
@@ -35,9 +36,10 @@ export default function PdfDocument({ file }: { file: Blob }) {
       canvas.current.height = viewport.height;
       render = sheet.render({ canvas: canvas.current, viewport });
       await render.promise;
+      if (active) onReady(true);
     })().catch(() => { if (active) setFailed(true); });
     return () => { active = false; render?.cancel(); };
-  }, [pdf, page]);
+  }, [pdf, page, onReady]);
   if (failed) return <p role="alert">Não foi possível ler este PDF. Verifique se está protegido por palavra-passe ou peça um novo ficheiro.</p>;
   return <div className="pdf-sheet">{!pdf && <p>A abrir o PDF…</p>}<canvas ref={canvas} aria-label={`Página ${page} do documento`} />
     {pdf && pdf.numPages > 1 && <div className="row-between">

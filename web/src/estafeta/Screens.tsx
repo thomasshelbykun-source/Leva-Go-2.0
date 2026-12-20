@@ -1,3 +1,4 @@
+import { CourierUpload, requiredDocuments } from '../shared/CourierUpload';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Avatar, Icon, Logo } from '../shared/brand';
@@ -17,7 +18,7 @@ const st = (s: string) => <Badge tone={STATE[s]?.[1]}>{STATE[s]?.[0] ?? s}</Badg
 export function Apply() {
   const { api } = useSession();
   const nav = useNavigate();
-  const me = useLoad(() => api.get('/courier/me'), []);
+  const me = useLoad(() => api.get('/courier/me'), [], 30_000);
   const [f, setF] = useState({ link_type: 'independente', vehicle_kind: 'bicicleta', plate: '', ownership: 'particular', capacity_kg: '10', consent: false });
   const a = useAction();
   return (
@@ -80,18 +81,10 @@ export function Apply() {
   );
 }
 
-function Documents({ me, reload }: { me: any; reload: () => void }) {
-  const { api } = useSession();
-  const [kind, setKind] = useState('bi');
-  const [file, setFile] = useState<File | null>(null);
-  const a = useAction();
+function Documents({ me, reload }: { me: any; reload: () => Promise<void> }) {
+  const [sent, setSent] = useState('');
   const applicationVehicle = me.vehicles.find((v: any) => v.id === me.application.vehicle_id);
-  const availableVehicles = me.vehicles.filter((v: any) => v.kind === 'motorizada' || kind === 'seguro');
-  const [selectedVehicle, setSelectedVehicle] = useState('');
-  const vehicle = availableVehicles.find((v: any) => v.id === selectedVehicle)
-    ?? availableVehicles.find((v: any) => v.id === applicationVehicle?.id) ?? availableVehicles[0];
-  const vehicleDocument = kind === 'livrete' || kind === 'seguro';
-  const needed = applicationVehicle?.kind === 'motorizada' ? ['bi', 'carta_conducao', 'livrete', 'foto'] : ['bi', 'foto'];
+  const needed = requiredDocuments(applicationVehicle);
   return (
     <div className="stack">
       <Card>
@@ -113,41 +106,9 @@ function Documents({ me, reload }: { me: any; reload: () => void }) {
             </li>
           ))}
         </ul>
-        <Field label="Tipo de documento">
-          <select value={kind} onChange={(e) => setKind(e.target.value)}>
-            {Object.entries(DOCS).map(([k, l]) => (
-              <option key={k} value={k}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </Field>
-        {vehicleDocument && <Field label="Veículo do documento">
-          <select value={vehicle?.id ?? ''} onChange={(e) => setSelectedVehicle(e.target.value)}>
-            {availableVehicles.length === 0 && <option value="">Sem veículo deste tipo</option>}
-            {availableVehicles.map((v: any) => <option key={v.id} value={v.id}>{lbl(v.kind)} · {v.plate || `Até ${v.capacity_kg} kg`}</option>)}
-          </select>
-        </Field>}
-        <Field label="Ficheiro (JPG, PNG, WEBP ou PDF até 4 MB)">
-          <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" capture="environment" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-        </Field>
-        <ErrorBox error={a.error} />
-        <Button
-          busy={a.busy}
-          disabled={!file || (vehicleDocument && !vehicle)}
-          onClick={async () => {
-            const form = new FormData();
-            form.set('file', file!);
-            form.set('kind', kind);
-            if (vehicleDocument && vehicle) form.set('vehicle_id', vehicle.id);
-            if (await a.run(() => api.upload('/courier/documents', form))) {
-              setFile(null);
-              reload();
-            }
-          }}
-        >
-          Enviar documento
-        </Button>
+        {sent && <div role="status"><Notice tone="ok">Envio concluído. {DOCS[sent]} em revisão.</Notice></div>}
+        <CourierUpload path="/courier/documents" vehicles={me.vehicles} vehicle={applicationVehicle} documents={me.documents}
+          onSent={async kind => { setSent(kind); await reload(); }} />
       </Card>
     </div>
   );

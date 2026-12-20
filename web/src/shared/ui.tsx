@@ -194,7 +194,7 @@ export function Tabs<T extends string>({ value, onChange, options }: { value: T;
   return (
     <div className="tabs" role="tablist">
       {options.map(([k, l]) => (
-        <button key={k} role="tab" aria-selected={value === k} className={value === k ? 'tab active' : 'tab'} onClick={() => onChange(k)}>
+        <button type="button" key={k} role="tab" aria-selected={value === k} className={value === k ? 'tab active' : 'tab'} onClick={() => onChange(k)}>
           {l}
         </button>
       ))}
