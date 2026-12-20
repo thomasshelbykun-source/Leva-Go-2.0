@@ -1,15 +1,13 @@
 import { attachDocument, submitApplication } from '../lib/courier-registration.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
-import { all, bad, conflict, files, forbidden, getSetting, need, notFound, nowIso, one, parseJson, run, uuid, v, type Env, type Vars } from '../lib/core.js';
+import { all, bad, conflict, files, readUpload, forbidden, getSetting, need, notFound, nowIso, one, parseJson, run, uuid, v, type Env, type Vars } from '../lib/core.js';
 import { sha256 } from '../lib/crypto.js';
 import { ACTIVE_COURIER_STATUSES, courierEarning, fitsBusinessHours, maputoParts, STATUS_LABELS, vehicleCanCarry, type OrderStatus } from '../lib/domain.js';
 import { checkPhotoKeys, custodySettings, custodyStmt, evidenceStmts, EXTERNAL_MATCH, INCIDENT_CATEGORIES, incidentStmt, inspectionStmt, PACKAGING, riskStmt } from '../lib/custody.js';
 import { auditStmt, earningStmt, guardedBatch, loadHours, notifyStmt, requireRole, transition, type OrderRow } from '../lib/services.js';
 
 const r = new Hono<{ Bindings: Env; Variables: Vars }>();
-
-const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // limite de 4 MB por ficheiro
 
 async function courierState(db: Db, userId: string) {
   const [profile, application, vehicles] = await Promise.all([
@@ -441,7 +439,7 @@ r.post('/orders/:id/incident', async (c) => {
     photo_keys: photoList,
   });
   const o = await myOrder(c.env.DB, c.req.param('id'), u.id);
-  const keys = await checkPhotoKeys(c.env.DB, b.photo_keys, proofPrefix(u.id), 0);
+  const keys = await checkPhotoKeys(c.env.DB, b.photo_keys, proofPrefix(u.id), 0, 'incident');
   const category = b.kind === 'volume_danificado' ? 'embalagem_danificada' : b.kind;
   const incidentId = uuid();
   const priority = b.kind === 'seguranca' || b.kind === 'acidente' ? 'urgente' : 'normal';
@@ -475,15 +473,12 @@ r.post('/orders/:id/returned', async (c) => {
   return c.json({ ok: true });
 });
 
-/** Foto de prova (opcional conforme política): devolve a chave privada a enviar na recolha/entrega. */
+/** Anexo privado do estafeta. Só as ocorrências podem usar um PDF. */
 r.post('/proofs/upload', async (c) => {
   const u = requireRole(c, 'courier');
-  const form = await c.req.formData();
-  const file = form.get('file') as unknown as File | null;
-  if (!file || typeof file.stream !== 'function' || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw bad('ficheiro', 'Envie uma foto JPG, PNG ou WEBP.');
-  if (file.size > MAX_UPLOAD_BYTES) throw bad('ficheiro', 'A foto tem mais de 4 MB.');
+  const file = await readUpload(await c.req.formData(), true);
   const key = `couriers/${u.id}/proofs/${uuid()}`;
-  await files(c.env).put(key, await file.arrayBuffer(), file.type);
+  await files(c.env).put(key, file.data, file.type);
   return c.json({ photo_key: key }, 201);
 });
 

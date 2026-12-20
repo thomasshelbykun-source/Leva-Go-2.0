@@ -1,7 +1,9 @@
+import { AccountAvatar } from '../shared/ProfilePhoto';
+import { useAttachments } from '../shared/Attachments';
 import { CourierUpload, requiredDocuments } from '../shared/CourierUpload';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Avatar, Icon, Logo } from '../shared/brand';
+import { Icon, Logo } from '../shared/brand';
 import { CATEGORIES, DOCS, dateTime, km, lbl, mt, SERVICE } from '../shared/format';
 import { MapView, type MapMarker } from '../shared/map';
 import { useSession } from '../shared/session';
@@ -108,7 +110,7 @@ function Documents({ me, reload }: { me: any; reload: () => Promise<void> }) {
         </ul>
         {sent && <div role="status"><Notice tone="ok">Envio concluído. {DOCS[sent]} em revisão.</Notice></div>}
         <CourierUpload path="/courier/documents" vehicles={me.vehicles} vehicle={applicationVehicle} documents={me.documents}
-          onSent={async kind => { setSent(kind); await reload(); }} />
+          onPick={() => setSent('')} onSent={async kind => { setSent(kind); await reload(); }} />
       </Card>
     </div>
   );
@@ -145,7 +147,7 @@ export function CourierHome() {
     <Page title="Início">
       <div className="stack">
         <div className="greet">
-          <Avatar name={m.name} />
+          <AccountAvatar name={m.name} />
           <div>
             <h2>Olá, {String(m.name).split(' ')[0]}!</h2>
             <span className={`badge ${online ? 'badge-ok' : 'badge-muted'}`}>{online ? 'Online' : 'Offline'}</span>
@@ -260,18 +262,14 @@ function useShareLocation(active: boolean) {
   }, [active, api]);
 }
 
-const PICKUP_CHECK = ['Encomenda corresponde à descrição', 'Embalagem fechada e em bom estado', 'Peso compatível com o veículo'];
-const DELIVERY_CHECK = ['Entreguei à pessoa indicada', 'Encomenda em bom estado'];
-
 export function Task() {
   const { id } = useParams();
   const { api } = useSession();
   const nav = useNavigate();
   const q = useLoad(() => api.get(`/courier/orders/${id}`), [id], 15_000);
   const a = useAction();
-  const [check, setCheck] = useState<string[]>([]);
-  const [photo, setPhoto] = useState<File | null>(null);
-  const [photos, setPhotos] = useState<File[]>([]);
+  const photos = useAttachments('/courier/proofs/upload', false);
+  const attachments = useAttachments('/courier/proofs/upload', true);
   const [insp, setInsp] = useState({ packaging: 'intacta', match: 'sim', verdict: 'sem_anomalias', seal: '', weight: '', pcode: '', notes: '' });
   const [code, setCode] = useState('');
   const [cash, setCash] = useState(false);
@@ -284,26 +282,9 @@ export function Task() {
       if (!navigator.geolocation) return res({});
       navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lon: p.coords.longitude }), () => res({}), { timeout: 5000 });
     });
-  const uploadPhoto = async () => {
-    if (!photo) return undefined;
-    const form = new FormData();
-    form.set('file', photo);
-    return (await api.upload<{ photo_key: string }>('/courier/proofs/upload', form)).photo_key;
-  };
-  const uploadPhotos = async () => {
-    const keys: string[] = [];
-    for (const f of photos) {
-      const form = new FormData();
-      form.set('file', f);
-      keys.push((await api.upload<{ photo_key: string }>('/courier/proofs/upload', form)).photo_key);
-    }
-    return keys;
-  };
   const step = async (fn: () => Promise<unknown>) => {
     if (await a.run(fn)) {
-      setCheck([]);
-      setPhoto(null);
-      setPhotos([]);
+      photos.clear();
       setInsp({ packaging: 'intacta', match: 'sim', verdict: 'sem_anomalias', seal: '', weight: '', pcode: '', notes: '' });
       setCode('');
       await q.reload(true);
@@ -316,18 +297,6 @@ export function Task() {
         {(o) => {
           const markers: MapMarker[] = [{ lat: o.pickup.lat, lon: o.pickup.lon, kind: 'pickup' }];
           markers.push({ lat: o.dropoff.lat, lon: o.dropoff.lon, kind: o.recipient ? 'dropoff' : 'area' });
-          const checklist = (items: string[]) => (
-            <div className="stack">
-              {items.map((c) => (
-                <label key={c} className="check">
-                  <input type="checkbox" checked={check.includes(c)} onChange={(e) => setCheck(e.target.checked ? [...check, c] : check.filter((x) => x !== c))} /> {c}
-                </label>
-              ))}
-              <Field label="Foto (opcional)">
-                <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
-              </Field>
-            </div>
-          );
           return (
             <div className="stack">
               <Card>
@@ -395,10 +364,7 @@ export function Task() {
                         <option value="nao_verificavel">Não dá para verificar</option>
                       </select>
                     </Field>
-                    <Field label={`Fotografias da embalagem (mínimo ${minPhotos}, máximo 6)`}>
-                      <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={photos.length >= 6} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) setPhotos([...photos, f]); }} />
-                      {photos.length > 0 && <small>{photos.length} fotografia(s).</small>}
-                    </Field>
+                    {photos.picker(`Fotografias da embalagem (mínimo ${minPhotos}, máximo 6)`, a.busy)}
                     {!problem && (
                       <>
                         <Field label={sec.seal_required ? 'Código do lacre' : 'Código do lacre (se usar lacre)'}>
@@ -421,19 +387,19 @@ export function Task() {
                       <Button
                         kind="danger"
                         busy={a.busy}
-                        disabled={photos.length < minPhotos}
-                        onClick={() => step(async () => api.post(`/courier/orders/${o.id}/pickup`, { packaging_condition: insp.packaging, external_match: insp.match, photo_keys: await uploadPhotos(), notes: insp.notes || undefined, ...(await here()) }))}
+                        disabled={photos.invalid || photos.count < minPhotos}
+                        onClick={() => step(async () => api.post(`/courier/orders/${o.id}/pickup`, { packaging_condition: insp.packaging, external_match: insp.match, photo_keys: await photos.upload(), notes: insp.notes || undefined, ...(await here()) }))}
                       >
                         Suspender e reportar
                       </Button>
                     ) : (
                       <Button
                         busy={a.busy}
-                        disabled={photos.length < minPhotos || (sec.pickup_code_required && insp.pcode.length !== 4) || (sec.seal_required && !insp.seal.trim())}
+                        disabled={photos.invalid || photos.count < minPhotos || (sec.pickup_code_required && insp.pcode.length !== 4) || (sec.seal_required && !insp.seal.trim())}
                         onClick={() =>
                           step(async () =>
                             api.post(`/courier/orders/${o.id}/pickup`, {
-                              packaging_condition: insp.packaging, external_match: insp.match, photo_keys: await uploadPhotos(),
+                              packaging_condition: insp.packaging, external_match: insp.match, photo_keys: await photos.upload(),
                               pickup_code: insp.pcode || undefined, seal_code: insp.seal.trim() || undefined,
                               measured_weight_kg: insp.weight ? Number(insp.weight.replace(',', '.')) : undefined, weight_method: insp.weight ? 'balanca' : undefined,
                               notes: insp.notes || undefined, ...(await here()),
@@ -482,12 +448,7 @@ export function Task() {
                         <input value={insp.seal} maxLength={40} onChange={(e) => setInsp({ ...insp, seal: e.target.value })} />
                       </Field>
                     )}
-                    {(problem || minPhotos > 0) && (
-                      <Field label={`Fotografias (mínimo ${minPhotos})`}>
-                        <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={photos.length >= 6} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) setPhotos([...photos, f]); }} />
-                        {photos.length > 0 && <small>{photos.length} fotografia(s).</small>}
-                      </Field>
-                    )}
+                    {photos.picker(`Fotografias (mínimo ${minPhotos}, máximo 6)`, a.busy)}
                     {problem ? (
                       <>
                         <Field label="Descreva o problema">
@@ -496,8 +457,8 @@ export function Task() {
                         <Button
                           kind="danger"
                           busy={a.busy}
-                          disabled={photos.length < minPhotos}
-                          onClick={() => step(async () => api.post(`/courier/orders/${o.id}/deliver`, { packaging_condition: insp.packaging, recipient_verdict: insp.verdict, seal_code: insp.seal.trim() || undefined, photo_keys: await uploadPhotos(), notes: insp.notes || undefined, ...(await here()) }))}
+                          disabled={photos.invalid || photos.count < minPhotos}
+                          onClick={() => step(async () => api.post(`/courier/orders/${o.id}/deliver`, { packaging_condition: insp.packaging, recipient_verdict: insp.verdict, seal_code: insp.seal.trim() || undefined, photo_keys: await photos.upload(), notes: insp.notes || undefined, ...(await here()) }))}
                         >
                           Registar problema na entrega
                         </Button>
@@ -514,12 +475,12 @@ export function Task() {
                         )}
                         <Button
                           busy={a.busy}
-                          disabled={code.length !== 4 || (o.payment.collect_cents > 0 && !cash) || photos.length < minPhotos || (sec.seal_registered && !insp.seal.trim())}
+                          disabled={code.length !== 4 || (o.payment.collect_cents > 0 && !cash) || photos.invalid || photos.count < minPhotos || (sec.seal_registered && !insp.seal.trim())}
                           onClick={() =>
                             step(async () =>
                               api.post(`/courier/orders/${o.id}/deliver`, {
                                 code, packaging_condition: 'intacta', recipient_verdict: 'sem_anomalias', seal_code: insp.seal.trim() || undefined,
-                                cash_collected: cash, photo_keys: await uploadPhotos(), ...(await here()),
+                                cash_collected: cash, photo_keys: await photos.upload(), ...(await here()),
                               }),
                             )
                           }
@@ -574,9 +535,10 @@ export function Task() {
                   title="Reportar problema"
                   reasonLabel="Descreva o que aconteceu"
                   confirmLabel="Enviar"
-                  onClose={() => setDialog(null)}
+                  disabled={attachments.invalid || attachments.busy}
+                  onClose={() => { attachments.clear(); setDialog(null); }}
                   onConfirm={async (description) => {
-                    await api.post(`/courier/orders/${o.id}/incident`, { kind: incident.kind, description, fail_delivery: incident.fail });
+                    await api.post(`/courier/orders/${o.id}/incident`, { kind: incident.kind, description, fail_delivery: incident.fail, photo_keys: await attachments.upload() });
                     await q.reload(true);
                     return true;
                   }}
@@ -591,6 +553,7 @@ export function Task() {
                       <option value="outro">Outro</option>
                     </select>
                   </Field>
+                  {attachments.picker('Fotografias ou PDF (opcional, até 6)', attachments.busy)}
                   {['RECOLHIDO', 'EM_TRANSPORTE'].includes(o.status) && (
                     <label className="check">
                       <input type="checkbox" checked={incident.fail} onChange={(e) => setIncident({ ...incident, fail: e.target.checked })} /> Não é possível entregar (marcar falha)

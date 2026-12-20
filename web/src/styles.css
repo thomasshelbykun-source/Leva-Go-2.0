@@ -780,3 +780,17 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem;
 .pay-box { display: flex; flex-direction: column; gap: 0.6rem; }
 .pay-big { font-size: 1.4rem; font-weight: 800; letter-spacing: 0.02em; color: var(--navy); }
 :root[data-theme='dark'] .pay-big { color: var(--text); }
+
+/* Anexos da candidatura, provas de entrega e ocorrências */
+.profile-photo .avatar { width: 60px; height: 60px; }
+.file-picker { display: grid; min-width: 0; gap: .55rem; }
+.file-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); gap: .5rem; }
+.file-options .btn { font-size: .87rem; padding: .5rem .35rem; text-align: center; min-height: 44px; width: 100%; }
+.file-picker input { min-width: 0; max-width: 100%; }
+.file-choice { position: relative; overflow: hidden; cursor: pointer; }
+.file-choice input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.file-choice:focus-within { outline: 2px solid var(--orange); }
+.file-choice:has(input:disabled) { opacity: .5; cursor: default; }
+.file-row { display: flex; gap: .5rem; align-items: center; justify-content: space-between; }
+.file-row span { min-width: 0; font-size: .9rem; overflow-wrap: anywhere; }
+.file-row .btn { flex: none; width: auto; }

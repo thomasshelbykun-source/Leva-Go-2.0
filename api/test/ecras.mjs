@@ -1,3 +1,4 @@
+import { testUploads } from './uploads.mjs';
 // Testes de ecrã: abre cada ecrã das três apps num browser real (Chromium) contra a API do teste e verifica:
 // 1) o ecrã abre sem erro (sem caixa de erro e sem excepção JavaScript); 2) o ecrã mostra o conteúdo esperado.
 // Também percorre a nova encomenda por bairros até à página de pagamento.
@@ -125,6 +126,7 @@ export async function testarEcras(ctx) {
   }
 
   try {
+    await testUploads({...ctx, open});
     for (const app of ['admin','cliente','estafeta']) {
       const {page,context,errors}=await open(app,'/'+app+'/carteira?app=android');
       await page.getByRole('heading',{name:'Movimentos',exact:true}).waitFor({timeout:5000});
@@ -195,7 +197,7 @@ export async function testarEcras(ctx) {
       for (const kind of ['bi','foto']) {
         await page.getByRole('button',{name:'Anexar documento'}).click();
         ok(await page.getByLabel('Tipo de documento').inputValue()===kind, 'tipo sugerido no registo assistido: '+kind);
-        await page.locator('input[type=file]').setInputFiles({name:'teste.png',mimeType:'image/png',buffer:ctx.PNG});
+        await page.locator('input[type=file]:not([capture])').setInputFiles({name:'teste.png',mimeType:'image/png',buffer:ctx.PNG});
         await page.getByRole('button',{name:/Enviar (Bilhete|Fotografia)/}).click();
         await page.getByRole('button',{name:'Anexar documento'}).waitFor();
       }

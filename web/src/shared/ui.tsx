@@ -212,7 +212,7 @@ export function Confirm({
   const [reason, setReason] = useState('');
   const a = useAction();
   return (
-    <div className="modal-back" onClick={onClose}>
+    <div className="modal-back" onClick={a.busy ? undefined : onClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <h2>{title}</h2>
         {text && <p>{text}</p>}
@@ -224,7 +224,7 @@ export function Confirm({
         )}
         <ErrorBox error={a.error} />
         <div className="row-end">
-          <Button kind="ghost" onClick={onClose}>
+          <Button kind="ghost" disabled={a.busy} onClick={onClose}>
             Voltar
           </Button>
           {confirmLabel && (

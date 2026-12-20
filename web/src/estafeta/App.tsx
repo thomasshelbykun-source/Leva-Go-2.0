@@ -36,7 +36,8 @@ function Shell() {
 function CourierProfile() {
   return (
     <>
-      <div className="page">
+      <div className="page stack">
+        <Link className="btn btn-secondary" to={`${BASE}/candidatura`}>Candidatura e documentos</Link>
         <Link className="btn btn-secondary" to={`${BASE}/veiculo`}>
           O meu veículo
         </Link>

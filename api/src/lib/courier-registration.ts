@@ -1,5 +1,5 @@
 import type { Db, Stmt } from './db.js';
-import { bad, conflict, MAX_FILE_BYTES, need, notFound, one, uuid, v, type AuthUser } from './core.js';
+import { bad, conflict, readUpload, need, notFound, one, uuid, v, type AuthUser } from './core.js';
 import { actorRole, auditStmt, notifyStmt } from './services.js';
 
 type Application = {
@@ -53,19 +53,16 @@ export async function submitApplication(db: Db, userId: string, body: unknown, a
 }
 
 export async function attachDocument(db: Db, userId: string, form: FormData, actor?: AuthUser) {
-  const file = form.get('file');
   const kind = String(form.get('kind') ?? '');
   const vehicleId = form.get('vehicle_id') ? String(form.get('vehicle_id')) : null;
   if (!['bi', 'carta_conducao', 'livrete', 'seguro', 'foto', 'outro'].includes(kind)) throw bad('tipo', 'Tipo de documento inválido.');
-  if (!file || typeof file === 'string' || !file.size) throw bad('ficheiro', 'Escolha um ficheiro válido.');
-  if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.type)) throw bad('ficheiro', 'Use JPG, PNG, WEBP ou PDF.');
-  if (file.size > MAX_FILE_BYTES) throw bad('ficheiro', 'O ficheiro tem mais de 4 MB.');
+  const file = await readUpload(form, true);
   if (kind === 'livrete' && !vehicleId) throw bad('veiculo', 'Seleccione a motorizada deste livrete.');
   if (vehicleId && !(await one(db, "SELECT 1 FROM vehicles WHERE id=? AND courier_id=? AND (? <> 'livrete' OR kind='motorizada')", vehicleId, userId, kind))) throw notFound('Veículo não encontrado.');
   const id = uuid();
   const key = `couriers/${userId}/docs/${id}`;
   const writes = [
-    db.prepare('INSERT INTO file_blobs (key, content_type, size_bytes, data) VALUES (?,?,?,?)').bind(key, file.type, file.size, Buffer.from(await file.arrayBuffer())),
+    db.prepare('INSERT INTO file_blobs (key, content_type, size_bytes, data) VALUES (?,?,?,?)').bind(key, file.type, file.data.byteLength, Buffer.from(file.data)),
     db.prepare('INSERT INTO courier_documents (id, courier_id, vehicle_id, kind, r2_key, content_type) VALUES (?,?,?,?,?,?)').bind(id, userId, vehicleId, kind, key, file.type),
   ];
   if (actor) writes.push(auditStmt(db, {id: actor.id, role: actorRole(actor)}, 'document.upload', 'courier_document', id, null, null, { kind, courier_id: userId, vehicle_id: vehicleId }));

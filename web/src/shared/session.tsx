@@ -7,6 +7,7 @@ export interface Me {
   id: string;
   name: string;
   phone: string;
+  photo_version?: string | null;
   email: string | null;
   locale: string;
   theme: 'system' | 'light' | 'dark';
@@ -24,6 +25,7 @@ interface SessionCtx {
   signIn: (token: string, remember?: boolean) => Promise<void>;
   signOut: (all?: boolean) => Promise<void>;
   refresh: () => Promise<void>;
+  setPhotoVersion: (version: string | null) => void;
 }
 
 const Ctx = createContext<SessionCtx | null>(null);
@@ -84,6 +86,7 @@ export function SessionProvider({ app, base, children }: { app: AppName; base: s
       setMe(null);
     },
     refresh,
+    setPhotoVersion: version => setMe(current => current && current.id === me?.id ? { ...current, photo_version: version } : current),
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
