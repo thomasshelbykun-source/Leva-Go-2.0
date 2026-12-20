@@ -166,7 +166,10 @@ auth.post('/reset/finish', async (c) => {
 
 auth.get('/me', async (c) => {
   const u = requireRole(c, 'customer', 'courier', 'admin', 'super_admin');
-  const row = await one<Record<string, unknown>>(c.env.DB, 'SELECT id, name, phone, email, locale, theme, notify_prefs, created_at FROM users WHERE id = ?', u.id);
+  const row = await one<Record<string, unknown>>(c.env.DB,
+    `SELECT id, name, phone, email, locale, theme, notify_prefs, created_at,
+       (SELECT f.created_at FROM file_blobs f WHERE f.key = 'profiles/' || users.id) AS photo_version
+     FROM users WHERE id = ?`, u.id);
   return c.json({ ...row, notify_prefs: parseJson(row?.notify_prefs, {}), roles: u.roles, app: u.app });
 });
 

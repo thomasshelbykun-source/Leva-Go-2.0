@@ -75,18 +75,21 @@ export const newPickupCode = () => randomDigits(4);
 export const protocolCode = () => `OC-${uuid().replace(/-/g, '').slice(0, 6).toUpperCase()}`;
 
 /** Valida chaves de fotos: só do próprio utilizador, ainda não usadas como prova. */
-export async function checkPhotoKeys(db: Db, keys: string[] | undefined, prefix: string, min: number) {
+export async function checkPhotoKeys(db: Db, keys: string[] | undefined, prefix: string, min: number, stage?: 'incident') {
   const list = [...new Set(keys ?? [])];
   if (list.length > MAX_PHOTOS) throw bad('fotos', `No máximo ${MAX_PHOTOS} fotografias.`);
   if (list.length < min) throw bad('fotos', min === 1 ? 'Tire pelo menos 1 fotografia da embalagem.' : `Tire pelo menos ${min} fotografias da embalagem.`);
   for (const k of list) if (typeof k !== 'string' || !k.startsWith(prefix)) throw bad('fotos', 'Fotografia inválida.');
   if (list.length) {
-    const found = await all<{ key: string; used: string | null }>(
+    const found = await all<{ key: string; used: string | null; content_type: string }>(
       db,
-      `SELECT b.key, e.id AS used FROM file_blobs b LEFT JOIN evidence_files e ON e.storage_key = b.key WHERE b.key IN (${list.map(() => '?').join(',')})`,
+      `SELECT b.key, b.content_type, e.id AS used FROM file_blobs b LEFT JOIN evidence_files e ON e.storage_key = b.key WHERE b.key IN (${list.map(() => '?').join(',')})`,
       ...list,
     );
     if (found.length !== list.length) throw bad('fotos', 'Uma fotografia não foi encontrada. Volte a enviá-la.');
+    if (stage !== 'incident' && found.some(f => !f.content_type.startsWith('image/'))) {
+      throw bad('fotos', 'Na recolha e entrega envie fotografias da embalagem.');
+    }
     if (found.some((f) => f.used)) throw bad('fotos', 'Uma fotografia já foi usada noutra prova. Tire uma nova.');
   }
   return list;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { dateTime, lbl, mt } from '../shared/format';
 import { useSession } from '../shared/session';
@@ -123,27 +123,37 @@ export function SecurityCenter() {
   );
 }
 
-/** Mostra uma foto de prova (carregada com a sessão do Admin; cada visualização fica na auditoria). */
-function EvidencePhoto({ id, sha }: { id: string; sha: string }) {
+const PdfDocument = lazy(() => import('./PdfDocument'));
+
+/** Só pedir o ficheiro privado ao abri-lo. Cada consulta fica na auditoria. */
+function EvidenceFile({ id, sha, type }: { id: string; sha: string; type: string }) {
   const { api } = useSession();
   const [url, setUrl] = useState<string | null>(null);
+  const [pdf, setPdf] = useState<Blob | null>(null);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(false);
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
+  if (pdf) return <Suspense fallback={<p>A abrir o PDF…</p>}><PdfDocument file={pdf} /></Suspense>;
   if (url) return <img src={url} alt="Prova" className="evidence-img" style={{ maxWidth: '100%', borderRadius: 8 }} />;
   return (
     <span>
       <button
         className="link"
+        disabled={busy}
         onClick={async () => {
+          setBusy(true);
           try {
-            const res = await api.raw(`/admin/security/evidence/${id}`);
-            setUrl(URL.createObjectURL(await res.blob()));
+            const file = await (await api.raw(`/admin/security/evidence/${id}`)).blob();
+            if (file.type === 'application/pdf') setPdf(file);
+            else setUrl(URL.createObjectURL(file));
           } catch {
             setErr(true);
+          } finally {
+            setBusy(false);
           }
         }}
       >
-        Ver foto
+        {busy ? 'A abrir…' : type === 'application/pdf' ? 'Ver PDF' : 'Ver foto'}
       </button>{' '}
       <small className="mono" title={sha}>SHA-256 {sha.slice(0, 12)}…</small>
       {err && <small> (erro ao abrir)</small>}
@@ -234,7 +244,7 @@ export function IncidentDossier() {
                 <h3>Provas</h3>
                 <Table
                   head={['Momento', 'Enviada por', 'Data', 'Ficheiro']}
-                  rows={i.evidence.map((e: any) => [e.stage === 'pickup' ? 'Recolha' : e.stage === 'dropoff' ? 'Entrega' : 'Ocorrência', e.uploaded_by, dateTime(e.created_at), <EvidencePhoto key={e.id} id={e.id} sha={e.sha256} />])}
+                  rows={i.evidence.map((e: any) => [e.stage === 'pickup' ? 'Recolha' : e.stage === 'dropoff' ? 'Entrega' : 'Ocorrência', e.uploaded_by, dateTime(e.created_at), <EvidenceFile key={e.id} id={e.id} sha={e.sha256} type={e.media_type} />])}
                   empty="Sem fotografias."
                 />
               </Card>

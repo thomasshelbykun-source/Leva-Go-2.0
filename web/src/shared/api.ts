@@ -85,9 +85,9 @@ export function api(app: AppName) {
     if (opts.idem) headers['Idempotency-Key'] = opts.idem;
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
     let res: Response;
-    // Sem resposta em 25 s (60 s para ficheiros), o pedido é cancelado: o ecrã nunca fica preso.
+    // Sem resposta em 25 s (120 s para ficheiros), o pedido é cancelado: o ecrã nunca fica preso.
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), opts.form ? 60_000 : 25_000);
+    const timer = setTimeout(() => ctrl.abort(), opts.form ? 120_000 : 25_000);
     try {
       res = await fetch(`${API_URL}/v1${path}`, {
         method,
@@ -96,6 +96,7 @@ export function api(app: AppName) {
         signal: ctrl.signal,
       });
     } catch {
+      if (opts.form && ctrl.signal.aborted) throw new ApiError(0, 'tempo_envio', 'O envio demorou demasiado. Verifique a ligação e tente novamente.');
       throw new ApiError(0, 'sem_rede', 'Sem ligação. Verifique a internet e tente de novo.');
     } finally {
       clearTimeout(timer);
@@ -109,6 +110,7 @@ export function api(app: AppName) {
     } catch {
       data = text;
     }
+    if (opts.form && res.status === 413) throw new ApiError(413, 'ficheiro', 'O ficheiro é demasiado grande. Escolha outro até 4 MB.');
     if (!res.ok) {
       // Erros do servidor levam o código, para se saber de onde vêm (500 = API; 502/503/1102 = Cloudflare sem resposta da API).
       const cf = typeof data === 'string' ? data.match(/error code:? *(\d{4})/i)?.[1] : undefined;

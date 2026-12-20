@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { manualInstructions, manualMethods, PAY_DEFAULTS, reversePlace, roadRoute, searchPlaces, startCharge } from '../lib/adapters.js';
 import { checkPhotoKeys, custodySettings, customerCustody, evidenceStmts, INCIDENT_CATEGORIES, INCIDENT_STATUS_LABELS, incidentStmt, newPickupCode, riskStmt } from '../lib/custody.js';
 import {
-  addMinutes, all, ApiError, bad, conflict, files, getSetting, need, normalizePhone, notFound, nowIso, one, parseJson, run, uuid, v,
+  addMinutes, all, ApiError, bad, conflict, files, readUpload, getSetting, need, normalizePhone, notFound, nowIso, one, parseJson, run, uuid, v,
   type Env, type Vars,
 } from '../lib/core.js';
 import { hashPassword, orderCode, randomDigits, sha256, verifyPassword } from '../lib/crypto.js';
@@ -487,16 +487,13 @@ r.post('/orders/:id/cancel', async (c) => {
 const CUSTOMER_INCIDENTS = ['aberto_violado', 'danificado', 'conteudo_divergente', 'nao_recebido', 'atraso', 'outro'] as const;
 const customerPrefix = (id: string) => `customers/${id}/evidence/`;
 
-/** Foto para uma reclamação. Fica privada; só o próprio cliente e a equipa LevaGo a vêem. */
+/** Anexo privado de uma ocorrência do cliente. */
 r.post('/evidence/upload', async (c) => {
   const u = requireRole(c, 'customer');
   await rateLimit(c.env.DB, `evidence:${u.id}`, 30, 60);
-  const form = await c.req.formData();
-  const file = form.get('file') as unknown as File | null;
-  if (!file || typeof file.arrayBuffer !== 'function' || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw bad('ficheiro', 'Envie uma foto JPG, PNG ou WEBP.');
-  if (file.size > 4 * 1024 * 1024) throw bad('ficheiro', 'A foto tem mais de 4 MB.');
+  const file = await readUpload(await c.req.formData(), true);
   const key = `${customerPrefix(u.id)}${uuid()}`;
-  await files(c.env).put(key, await file.arrayBuffer(), file.type);
+  await files(c.env).put(key, file.data, file.type);
   return c.json({ photo_key: key }, 201);
 });
 
@@ -516,7 +513,7 @@ r.post('/orders/:id/incidents', async (c) => {
   if (again) return c.json(again, 200);
   if (['AGUARDA_PAGAMENTO', 'CANCELADO'].includes(o.status)) throw bad('sem_ocorrencia', 'Este pedido não tem entrega em curso nem concluída.');
   await rateLimit(c.env.DB, `incident:${u.id}`, 10, 60);
-  const keys = await checkPhotoKeys(c.env.DB, b.photo_keys, customerPrefix(u.id), 0);
+  const keys = await checkPhotoKeys(c.env.DB, b.photo_keys, customerPrefix(u.id), 0, 'incident');
   const id = uuid();
   const priority = ['nao_recebido', 'aberto_violado'].includes(b.category) ? 'alta' : 'normal';
   await c.env.DB.batch([
@@ -564,7 +561,7 @@ r.post('/incidents/:id/reply', async (c) => {
   if (!i) throw notFound();
   if (i.status === 'resolvida') throw conflict('ocorrencia_fechada', 'Esta reclamação já foi resolvida. Abra uma nova se precisar.');
   await rateLimit(c.env.DB, `incident-reply:${u.id}`, 20, 60);
-  const keys = await checkPhotoKeys(c.env.DB, b.photo_keys, customerPrefix(u.id), 0);
+  const keys = await checkPhotoKeys(c.env.DB, b.photo_keys, customerPrefix(u.id), 0, 'incident');
   await c.env.DB.batch([
     c.env.DB.prepare("INSERT INTO incident_notes (id, incident_id, author_id, author_role, kind, body) VALUES (?,?,?, 'customer', 'mensagem', ?)").bind(uuid(), i.id, u.id, b.body.trim()),
     ...evidenceStmts(c.env.DB, keys, { orderId: i.order_id, stage: 'incident', uploadedBy: u.id, incidentId: i.id }),
@@ -885,6 +882,31 @@ r.post('/notifications/read', async (c) => {
 });
 
 // ------------------------------------------------------------------ Perfil e definições (cliente e estafeta)
+// A chave é sempre a do utilizador autenticado e nunca é partilhada com candidaturas ou provas.
+r.post('/profile/photo', async c => {
+  const u = requireRole(c, 'customer', 'courier');
+  await rateLimit(c.env.DB, `profile_photo:${u.id}`, 30, 60);
+  const { type, data } = await readUpload(await c.req.formData());
+  const version = nowIso();
+  await run(c.env.DB, `INSERT INTO file_blobs (key, content_type, size_bytes, data, created_at) VALUES (?,?,?,?,?)
+    ON CONFLICT (key) DO UPDATE SET content_type=excluded.content_type, size_bytes=excluded.size_bytes,
+      data=excluded.data, created_at=excluded.created_at`, `profiles/${u.id}`, type, data.byteLength, Buffer.from(data), version);
+  return c.json({ photo_version: version });
+});
+
+r.get('/profile/photo', async c => {
+  const u = requireRole(c, 'customer', 'courier');
+  const file = await files(c.env).get(`profiles/${u.id}`);
+  if (!file) throw notFound('Sem fotografia de perfil.');
+  return new Response(file.body, { headers: { 'content-type': file.contentType, 'cache-control': 'private, no-store' } });
+});
+
+r.delete('/profile/photo', async c => {
+  const u = requireRole(c, 'customer', 'courier');
+  await run(c.env.DB, 'DELETE FROM file_blobs WHERE key=?', `profiles/${u.id}`);
+  return c.json({ ok: true });
+});
+
 r.patch('/profile', async (c) => {
   const u = requireRole(c, 'customer', 'courier');
   const b = (await c.req.json()) as Record<string, unknown>;

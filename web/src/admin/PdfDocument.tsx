@@ -5,7 +5,7 @@ import { Button } from '../shared/ui';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
-export default function PdfDocument({ file, onReady }: { file: Blob; onReady: (ok: boolean) => void }) {
+export default function PdfDocument({ file, onReady }: { file: Blob; onReady?: (ok: boolean) => void }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [page, setPage] = useState(1);
   const [failed, setFailed] = useState(false);
@@ -24,7 +24,7 @@ export default function PdfDocument({ file, onReady }: { file: Blob; onReady: (o
   }, [file]);
   useEffect(() => {
     if (!pdf) return;
-    onReady(false);
+    onReady?.(false);
     let active = true;
     let render: RenderTask | undefined;
     (async () => {
@@ -36,7 +36,7 @@ export default function PdfDocument({ file, onReady }: { file: Blob; onReady: (o
       canvas.current.height = viewport.height;
       render = sheet.render({ canvas: canvas.current, viewport });
       await render.promise;
-      if (active) onReady(true);
+      if (active) onReady?.(true);
     })().catch(() => { if (active) setFailed(true); });
     return () => { active = false; render?.cancel(); };
   }, [pdf, page, onReady]);

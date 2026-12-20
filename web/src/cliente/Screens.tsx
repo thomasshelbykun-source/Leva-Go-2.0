@@ -1,9 +1,10 @@
+import { AccountAvatar, ProfilePhoto } from '../shared/ProfilePhoto';
 import { IN_APP } from '../shared/inapp';
 import { newIdempotencyKey } from '../shared/api';
 import { HeroSheet } from '../shared/Hero';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Avatar, Icon, Logo, type IconName } from '../shared/brand';
+import { Icon, Logo, type IconName } from '../shared/brand';
 import { useConfig } from '../shared/config';
 import { dateTime, mt, SERVICE, WEEKDAYS } from '../shared/format';
 import { useSession } from '../shared/session';
@@ -95,7 +96,7 @@ function HomeWithPlan({ h }: { h: any }) {
   return (
     <>
       <div className="cx-hello">
-        <Avatar name={h.name} />
+        <AccountAvatar name={h.name} />
         <div className="cx-hello-text">
           <h2>Olá, {String(h.name).split(' ')[0]}!</h2>
           <p className="cx-hello-plan">Plano {s.plan_name}</p>
@@ -138,7 +139,7 @@ function HomeNoPlan({ h }: { h: any }) {
   return (
     <>
       <div className="cx-hello">
-        <Avatar name={h.name} />
+        <AccountAvatar name={h.name} />
         <div className="cx-hello-text">
           <h2>Olá, {String(h.name).split(' ')[0]}!</h2>
           <p>{ended ? `Esgotaste as viagens do pacote ${h.subscription.plan_name}.` : 'Escolhe como queres enviar.'}</p>
@@ -381,6 +382,7 @@ export function Profile({ base }: { base: string }) {
         <ActionRow to={base + '/carteira'} icon="wallet" title="Minha carteira" sub="Saldo, depósitos e levantamentos" />
       )}
       <div className="stack">
+        <ProfilePhoto />
         <Card className="stack">
           <h3>Dados pessoais</h3>
           <Field label="Nome">

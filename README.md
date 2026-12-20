@@ -41,6 +41,13 @@ Sem saldo, com subscrição pendente ou expirada, ou fora das condições do pac
 
 Em **Admin → Tarifas**, edite as duas modalidades, simule os valores e publique a nova versão aprovada. A tabela de teste não activa cobranças em produção. A migração `0013_viagens_incluidas.sql` permite usar o pacote mesmo numa instalação sem qualquer versão publicada. Os pedidos e pagamentos anteriores mantêm o seu histórico.
 
+## Enviar imagens e documentos
+
+- O cliente e o estafeta podem guardar ou remover a fotografia em **Perfil**. A fotografia pertence à conta e fica separada dos comprovativos e do processo de candidatura.
+- Em **Estafeta → Perfil → Candidatura e documentos**, escolha o tipo de documento, seleccione um ficheiro e confirme o envio. O ADM pode fazer o mesmo na ficha da candidatura.
+- Nos pedidos, use **Reportar problema** para juntar até seis imagens ou PDFs por envio. A recolha e a entrega aceitam apenas fotografias da embalagem.
+- O site reduz imagens grandes antes do envio. Cada PDF deve ter até 4 MB. Os ficheiros aceites são JPG, PNG, WEBP e, onde indicado, PDF.
+
 ## Registar e activar um estafeta
 
 1. Em **Admin → Estafetas → Registar estafeta**, crie uma conta ou indique o telemóvel de uma conta existente. A associação mantém a palavra-passe actual.

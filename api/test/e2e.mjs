@@ -240,6 +240,29 @@ async function main() {
     const insp = { packaging_condition: 'intacta', external_match: 'sim', seal_code: 'LACRE-001' };
     ok((await api('POST', `/courier/orders/${orderId}/pickup`, { token: winner.token, body: { ...insp, pickup_code: pickupCode } })).data.error === 'fotos', 'recolha sem fotografia é rejeitada');
     const ph1 = await photo(winner.token);
+    const sendFile = async (path, token, bytes, type, fields = {}) => {
+      const form = new FormData();
+      for (const [k,v] of Object.entries(fields)) form.append(k,v);
+      form.append('file', new Blob([bytes], {type}), 'ficheiro');
+      return api('POST', path, {token, form});
+    };
+    const pdf = Buffer.from('%PDF-1.4\n%%EOF');
+    const incidentFile = await sendFile('/courier/proofs/upload', winner.token, pdf, 'application/octet-stream');
+    ok(incidentFile.status === 201, 'aceita anexo PDF de ocorrência enviado sem tipo pelo Android');
+    ok((await api('POST', `/courier/orders/${orderId}/pickup`, { token: winner.token, body: { ...insp, pickup_code: pickupCode, photo_keys:[incidentFile.data.photo_key] } })).data.error === 'fotos',
+      'um PDF não substitui a fotografia da recolha');
+    const report = await api('POST', `/courier/orders/${orderId}/incident`, {
+      token: winner.token, body: { kind:'outro', description:'Anexo da ocorrência do estafeta', photo_keys:[incidentFile.data.photo_key] },
+    });
+    ok(report.status===201 && !!report.data.protocol, 'o estafeta anexa um PDF à ocorrência da sua tarefa');
+    ok((await sendFile('/courier/documents',winner.token,PNG,'application/octet-stream',{kind:'outro'})).status===201, 'ficheiro de candidatura sem tipo reconhecido pelos bytes');
+    ok((await sendFile('/courier/documents',winner.token,Buffer.from('texto'),'image/jpeg',{kind:'outro'})).status===400, 'recusa texto apresentado como fotografia');
+    ok((await sendFile('/evidence/upload',cli.token,Buffer.alloc(0),'image/png')).status===400, 'recusa provas vazias');
+    ok((await sendFile('/profile/photo',cli.token,pdf,'application/pdf')).status===400, 'fotografia do perfil não admite PDF');
+    ok((await sendFile('/profile/photo',cli.token,PNG,'application/octet-stream')).status===200, 'guarda a fotografia do titular');
+    ok((await api('GET','/profile/photo',{token:winner.token})).status===404, 'outra conta não acede à fotografia do titular');
+    ok((await api('GET','/profile/photo')).status===401, 'fotografia de perfil exige sessão');
+    ok((await api('DELETE','/profile/photo',{token:cli.token})).status===200 && (await api('GET','/profile/photo',{token:cli.token})).status===404, 'o titular consegue remover a fotografia');
     ok((await api('POST', `/courier/orders/${orderId}/pickup`, { token: other0.token, body: { ...insp, pickup_code: pickupCode, photo_keys: [ph1] } })).status === 404, 'estafeta não atribuído não confirma recolha alheia');
     const wrongPick = pickupCode === '0000' ? '1111' : '0000';
     ok((await api('POST', `/courier/orders/${orderId}/pickup`, { token: winner.token, body: { ...insp, pickup_code: wrongPick, photo_keys: [ph1] } })).data.error === 'codigo_errado', 'código de recolha errado não muda o estado');

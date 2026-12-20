@@ -1,3 +1,4 @@
+import { useAttachments } from '../shared/Attachments';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { newIdempotencyKey } from '../shared/api';
@@ -16,40 +17,13 @@ export const CUSTOMER_INCIDENTS: [string, string][] = [
 
 const STATUS_TONE: Record<string, string> = { aberta: 'warn', aguarda_provas: 'warn', em_analise: 'info', resolvida: 'ok', escalada: 'bad' };
 
-/** Fotografias de prova do cliente: até 6, enviadas uma a uma para a área privada. */
-function PhotoPicker({ keys, onChange }: { keys: string[]; onChange: (k: string[]) => void }) {
-  const { api } = useSession();
-  const a = useAction();
-  return (
-    <Field label="Fotografias (opcional, até 6)" hint="As fotografias ficam privadas. Só a equipa LevaGo as vê.">
-      <input
-        type="file"
-        accept="image/*"
-        capture="environment"
-        disabled={keys.length >= 6 || a.busy}
-        onChange={async (e) => {
-          const f = e.target.files?.[0];
-          e.target.value = '';
-          if (!f) return;
-          const form = new FormData();
-          form.append('file', f);
-          const r = await a.run(() => api.upload<{ photo_key: string }>('/evidence/upload', form));
-          if (r) onChange([...keys, r.photo_key]);
-        }}
-      />
-      {keys.length > 0 && <small>{keys.length} fotografia(s) anexada(s).</small>}
-      <ErrorBox error={a.error} />
-    </Field>
-  );
-}
-
 /** Formulário «Reportar problema» no ecrã da encomenda. */
 export function ReportProblem({ orderId, onDone }: { orderId: string; onDone: () => void }) {
   const { api } = useSession();
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState('aberto_violado');
   const [text, setText] = useState('');
-  const [photos, setPhotos] = useState<string[]>([]);
+  const photos = useAttachments('/evidence/upload', true);
   const [idem, setIdem] = useState(newIdempotencyKey);
   const [done, setDone] = useState<string | null>(null);
   const a = useAction();
@@ -75,18 +49,19 @@ export function ReportProblem({ orderId, onDone }: { orderId: string; onDone: ()
       <Field label="Descreva o problema">
         <textarea rows={3} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} />
       </Field>
-      <PhotoPicker keys={photos} onChange={setPhotos} />
+      {photos.picker('Fotografias ou PDF (opcional, até 6)', a.busy)}
       <ErrorBox error={a.error} />
       <div className="row-between">
-        <Button kind="ghost" onClick={() => setOpen(false)}>
+        <Button kind="ghost" disabled={a.busy} onClick={() => setOpen(false)}>
           Fechar
         </Button>
         <Button
           busy={a.busy}
-          disabled={text.trim().length < 5}
+          disabled={photos.invalid || text.trim().length < 5}
           onClick={async () => {
-            const r = await a.run(() => api.post<{ protocol: string }>(`/orders/${orderId}/incidents`, { category, description: text.trim(), photo_keys: photos }, idem));
+            const r = await a.run(async () => api.post<{ protocol: string }>(`/orders/${orderId}/incidents`, { category, description: text.trim(), photo_keys: await photos.upload() }, idem));
             if (r) {
+              photos.clear();
               setDone(r.protocol);
               setIdem(newIdempotencyKey());
               onDone();
@@ -140,7 +115,7 @@ export function IncidentDetail() {
   const nav = useNavigate();
   const q = useLoad(() => api.get<any>(`/incidents/${id}`), [id]);
   const [reply, setReply] = useState('');
-  const [photos, setPhotos] = useState<string[]>([]);
+  const photos = useAttachments('/evidence/upload', true);
   const a = useAction();
   return (
     <Page title="Ocorrência" back="/cliente/ocorrencias">
@@ -158,7 +133,7 @@ export function IncidentDetail() {
                   ['Tipo', i.category_label],
                   ['Descrição', i.description],
                   ['Aberta em', dateTime(i.created_at)],
-                  ['Fotografias enviadas', String(i.photos.length)],
+                  ['Anexos enviados', String(i.photos.length)],
                   ...(i.resolution ? ([['Decisão', i.resolution]] as [string, string][]) : []),
                 ]}
               />
@@ -181,15 +156,15 @@ export function IncidentDetail() {
                 <Field label="Responder ou acrescentar informação">
                   <textarea rows={3} maxLength={1000} value={reply} onChange={(e) => setReply(e.target.value)} />
                 </Field>
-                <PhotoPicker keys={photos} onChange={setPhotos} />
+                {photos.picker('Fotografias ou PDF (opcional, até 6)', a.busy)}
                 <ErrorBox error={a.error} />
                 <Button
                   busy={a.busy}
-                  disabled={reply.trim().length < 2}
+                  disabled={photos.invalid || reply.trim().length < 2}
                   onClick={async () => {
-                    if (await a.run(() => api.post(`/incidents/${i.id}/reply`, { body: reply.trim(), photo_keys: photos }))) {
+                    if (await a.run(async () => api.post(`/incidents/${i.id}/reply`, { body: reply.trim(), photo_keys: await photos.upload() }))) {
                       setReply('');
-                      setPhotos([]);
+                      photos.clear();
                       q.reload();
                     }
                   }}

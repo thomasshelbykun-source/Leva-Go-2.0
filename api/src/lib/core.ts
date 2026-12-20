@@ -1,3 +1,4 @@
+import { fileType, MAX_FILE_BYTES } from '../../../shared/uploads.js';
 import type { Db } from './db.js';
 import type { Context } from 'hono';
 
@@ -129,9 +130,19 @@ export function maskPhone(phone: string): string {
   return phone.length > 6 ? `${phone.slice(0, 6)}***${phone.slice(-2)}` : '***';
 }
 
-/** Ficheiros privados guardados na base de dados (tabela file_blobs). */
-export const MAX_FILE_BYTES = 4 * 1024 * 1024; // limite de 4 MB por ficheiro
+export async function readUpload(form: FormData, allowPdf = false) {
+  const file = form.get('file');
+  if (!file || typeof file === 'string' || !file.size) throw bad('ficheiro', 'Escolha um ficheiro que não esteja vazio.');
+  if (file.size > MAX_FILE_BYTES) throw bad('ficheiro', 'O ficheiro tem mais de 4 MB.');
+  const data = await file.arrayBuffer();
+  const type = fileType(new Uint8Array(data));
+  if (!type || (!allowPdf && type === 'application/pdf')) {
+    throw bad('ficheiro', allowPdf ? 'Escolha uma imagem JPG, PNG, WEBP ou um PDF.' : 'Escolha uma fotografia JPG, PNG ou WEBP.');
+  }
+  return { data, type };
+}
 
+/** Ficheiros privados guardados na base de dados (tabela file_blobs). */
 export function files(env: Env) {
   return {
     async put(key: string, data: ArrayBuffer, contentType: string) {
