@@ -8,3 +8,10 @@ dist/
 web/android/
 .wrangler/
 .dev.vars
+
+# As chaves Android ficam apenas no cofre do proprietário.
+*.jks
+*.keystore
+*.p12
+*.pfx
+key.properties
