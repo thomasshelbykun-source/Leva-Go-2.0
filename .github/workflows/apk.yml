@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       validar_apenas:
-        description: 'Testar o APK num emulador sem publicar uma versão.'
+        description: 'Gerar LevaGo Teste para instalar ao lado da aplicação oficial.'
         type: boolean
         default: false
 
@@ -42,6 +42,8 @@ jobs:
           dart run flutter_native_splash:create
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
+      - name: Testar a configuração com chaves descartáveis
+        run: python3 -B tool/test_assinatura.py
       - name: Escolher tipo de APK
         id: mode
         env:
