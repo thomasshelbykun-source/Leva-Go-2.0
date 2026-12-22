@@ -48,7 +48,12 @@ export function CourierUpload({ path, vehicles, vehicle, documents, onPick, onSe
       </select>
     </Field>}
     <FilePicker label="Ficheiro" allowPdf disabled={a.busy}
-      onPick={files => { onPick?.(); setChoice(kind); setFile(files[0]); a.setError(null); }} />
+      onPick={files => {
+        onPick?.();
+        setChoice(kind);
+        setFile(null);
+        void a.run(async () => setFile(await prepareUpload(files[0], true)));
+      }} />
     {!kind && <small>Escolha o tipo de documento para enviar.</small>}
     {file && <div className="file-row"><span>{file.name}</span>
       <Button type="button" kind="ghost" disabled={a.busy} onClick={clearFile}>Remover</Button>
@@ -57,7 +62,7 @@ export function CourierUpload({ path, vehicles, vehicle, documents, onPick, onSe
     <Button type="button" busy={a.busy} disabled={!kind || !file || (forVehicle && !target)}
       onClick={() => a.run(async () => {
         const form = new FormData();
-        form.set('file', await prepareUpload(file!, true));
+        form.set('file', file!);
         form.set('kind', kind);
         if (forVehicle) form.set('vehicle_id', target.id);
         const saved = await api.upload<{ id: string; kind: string }>(path, form);

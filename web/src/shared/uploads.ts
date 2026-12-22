@@ -1,20 +1,32 @@
 import { fileType, MAX_FILE_BYTES } from '../../../shared/uploads';
 
+// Ler logo enquanto a galeria concede acesso. Manter uma cópia independente do
+// fornecedor de ficheiros para enviar mais tarde, mesmo depois de outra selecção.
+async function read(blob: Blob) {
+  try {
+    return await blob.arrayBuffer();
+  } catch {
+    throw new Error('Não foi possível ler a imagem ou documento. Guarde no telemóvel e escolha em Ficheiros.');
+  }
+}
+
 // O envio só começa quando o ficheiro cabe no limite da API. O original no aparelho não muda.
 export async function prepareUpload(file: File, allowPdf: boolean, avatar = false): Promise<File> {
   if (!file.size) throw new Error('O ficheiro está vazio. Escolha outro.');
-  const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  const small = file.size <= MAX_FILE_BYTES;
+  const data = await read(small ? file : file.slice(0, 16));
+  const head = new Uint8Array(data, 0, Math.min(data.byteLength, 16));
   const type = fileType(head);
   if (type === 'application/pdf') {
     if (!allowPdf) throw new Error('Nesta etapa é necessária uma fotografia.');
     if (file.size > MAX_FILE_BYTES) throw new Error('O PDF tem mais de 4 MB. Escolha uma versão mais pequena.');
-    return file.type === type ? file : new File([file], file.name, { type });
+    return new File([data], file.name, { type });
   }
   // HEIC/AVIF podem ser convertidos quando o navegador tem um descodificador nativo.
   const modern = String.fromCharCode(...head.slice(4, 8)) === 'ftyp' &&
     /^(heic|heix|hevc|hevx|mif1|msf1|avif|avis)$/.test(String.fromCharCode(...head.slice(8, 12)));
   if (!type && !modern) throw new Error(allowPdf ? 'Escolha uma imagem JPG, PNG, WEBP ou um PDF.' : 'Escolha uma fotografia JPG, PNG ou WEBP.');
-  const source = type && type !== file.type ? new File([file], file.name, { type }) : file;
+  const source = new File([small ? data : file], file.name, { type: type || file.type });
   const url = URL.createObjectURL(source);
   const img = new Image();
   try {

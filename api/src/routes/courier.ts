@@ -485,9 +485,12 @@ r.post('/proofs/upload', async (c) => {
 /** Posição: só aceite durante uma entrega activa. Guarda apenas a última leitura. */
 r.post('/location', async (c) => {
   const u = requireRole(c, 'courier');
-  const b = need<{ lat: number; lon: number; accuracy_m?: number }>(await c.req.json(), { lat: v.lat(), lon: v.lon(), accuracy_m: (x) => (x === undefined || typeof x === 'number' ? null : 'inválido') });
+  const b = need<{ order_id?: string; lat: number; lon: number; accuracy_m?: number }>(await c.req.json(), {
+    order_id: v.optStr(100), lat: v.lat(), lon: v.lon(),
+    accuracy_m: (x) => (x === undefined || typeof x === 'number' ? null : 'inválido'),
+  });
   const active = await one<{ id: string }>(c.env.DB, "SELECT id FROM orders WHERE assigned_courier_id = ? AND status IN ('ACEITE','RECOLHIDO','EM_TRANSPORTE') LIMIT 1", u.id);
-  if (!active) return c.json({ stored: false, reason: 'Sem entrega activa: a localização não é partilhada.' });
+  if (!active || (b.order_id && b.order_id !== active.id)) return c.json({ stored: false, reason: 'Sem entrega activa: a localização não é partilhada.' });
   await run(
     c.env.DB,
     `INSERT INTO location_updates (courier_id, order_id, lat, lon, accuracy_m, updated_at) VALUES (?,?,?,?,?,?)
