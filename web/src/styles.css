@@ -785,6 +785,7 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem;
 .profile-photo .avatar { width: 60px; height: 60px; }
 .file-picker { display: grid; min-width: 0; gap: .55rem; }
 .file-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); gap: .5rem; }
+.file-options .file-choice:last-child { grid-column: 1 / -1; }
 .file-options .btn { font-size: .87rem; padding: .5rem .35rem; text-align: center; min-height: 44px; width: 100%; }
 .file-picker input { min-width: 0; max-width: 100%; }
 .file-choice { position: relative; overflow: hidden; cursor: pointer; }

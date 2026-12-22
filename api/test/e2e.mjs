@@ -270,7 +270,9 @@ async function main() {
     ok(pk.status === 200 && pk.data.status === 'RECOLHIDO', 'recolha confirmada com inspecção, foto e código do remetente');
     ok((await api('POST', `/courier/orders/${orderId}/pickup`, { token: winner.token, body: { ...insp, pickup_code: pickupCode, photo_keys: [ph1] } })).data.status === 'RECOLHIDO', 'repetir o toque não cria segunda recolha');
     ok((await adminSql(dbUrl, `SELECT count(*)::int AS n FROM custody_events WHERE order_id = '${orderId}' AND event_type = 'recolha_confirmada'`)).rows[0].n === 1, 'um só evento de custódia de recolha');
-    await api('POST', '/courier/location', { token: winner.token, body: { lat: -17.87, lon: 36.89 } });
+    ok(!(await api('GET', `/orders/${orderId}`, {token:cli.token})).data.courier_location, 'aceitação e recolha sem enviar localização');
+    ok((await api('POST', '/courier/location', { token:winner.token, body:{order_id:'outra-tarefa',lat:-17.87,lon:36.89} })).data.stored === false, 'não partilha posição de uma tarefa anterior');
+    await api('POST', '/courier/location', { token: winner.token, body: { order_id:orderId, lat: -17.87, lon: 36.89 } });
     ok((await api('POST', `/courier/orders/${orderId}/start`, { token: winner.token })).status === 200, 'em transporte');
     const track = await api('GET', `/orders/${orderId}`, { token: cli.token });
     ok(track.data.courier_location && track.data.courier?.name === winner.user.name.split(' ')[0], 'cliente vê posição e primeiro nome do estafeta');

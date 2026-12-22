@@ -1,4 +1,4 @@
-import { testUploads } from './uploads.mjs';
+import { choosePhoto, testUploads } from './uploads.mjs';
 // Testes de ecrã: abre cada ecrã das três apps num browser real (Chromium) contra a API do teste e verifica:
 // 1) o ecrã abre sem erro (sem caixa de erro e sem excepção JavaScript); 2) o ecrã mostra o conteúdo esperado.
 // Também percorre a nova encomenda por bairros até à página de pagamento.
@@ -102,8 +102,8 @@ export async function testarEcras(ctx) {
   const tokens = { cliente: cli.token, estafeta: winner.token, admin: adminToken };
 
   /** Abre um ecrã com sessão iniciada e devolve a página aberta. */
-  async function open(app, path, token = tokens[app]) {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  async function open(app, path, token = tokens[app], options = {}) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, ...options });
     await context.addInitScript(([k, t]) => localStorage.setItem(k, t), [`levago.${app}.token`, token]);
     const page = await context.newPage();
     const errors = [];
@@ -197,7 +197,7 @@ export async function testarEcras(ctx) {
       for (const kind of ['bi','foto']) {
         await page.getByRole('button',{name:'Anexar documento'}).click();
         ok(await page.getByLabel('Tipo de documento').inputValue()===kind, 'tipo sugerido no registo assistido: '+kind);
-        await page.locator('input[type=file]:not([capture])').setInputFiles({name:'teste.png',mimeType:'image/png',buffer:ctx.PNG});
+        await page.getByLabel('Galeria', {exact:true}).setInputFiles({name:'teste.png',mimeType:'image/png',buffer:ctx.PNG});
         await page.getByRole('button',{name:/Enviar (Bilhete|Fotografia)/}).click();
         await page.getByRole('button',{name:'Anexar documento'}).waitFor();
       }
@@ -492,6 +492,36 @@ export async function testarEcras(ctx) {
       if (covered) {
         const home = (await api('GET', '/home', {token:ctx.pc.token})).data;
         ok(page.url().includes('/cliente/encomendas/') && home.subscription.remaining === 1, 'vai directo para a encomenda e desconta só uma viagem');
+        const id = new URL(page.url()).pathname.split('/').pop();
+        const codes = await page.evaluate(key => ({
+          pickup:sessionStorage.getItem('levago.pickup.'+key), delivery:sessionStorage.getItem('levago.code.'+key),
+        }), id);
+        const courier = await open('estafeta','/estafeta?app=android',undefined,{hasTouch:true,isMobile:true});
+        const task = courier.page;
+        task.setDefaultTimeout(12000);
+        await task.addInitScript(() => {
+          window.gpsRequests = 0;
+          const denied = (_, reject) => { window.gpsRequests++; reject({code:1}); return 42; };
+          Object.defineProperty(navigator, 'geolocation', {value:{watchPosition:denied,getCurrentPosition:denied,clearWatch:()=>{}}});
+        });
+        await task.goto(SCREEN_ORIGIN+'/estafeta/tarefa/'+id+'?app=android');
+        await task.getByRole('button',{name:'Aceitar pedido'}).tap();
+        await task.getByText('Inspecção na recolha').waitFor();
+        await task.waitForLoadState('networkidle');
+        ok(await task.evaluate(()=>window.gpsRequests)===0, 'aceita pedido real de teste sem pedir GPS');
+        await choosePhoto(task,'Galeria',{name:'recolha.png',mimeType:'image/png',buffer:ctx.PNG});
+        await task.getByLabel(/Código de recolha/).fill(codes.pickup);
+        await task.getByRole('button',{name:'Encomenda recolhida'}).tap();
+        await task.getByRole('button',{name:'Iniciar transporte'}).tap();
+        await task.getByText('Finalizar entrega').waitFor();
+        ok(await task.evaluate(()=>window.gpsRequests)===0, 'recolhe com fotografia da galeria e inicia transporte sem activar GPS');
+        await task.getByRole('button',{name:/Partilhar localização/}).tap();
+        await task.getByText(/Pode continuar a entrega sem GPS/).waitFor();
+        await task.getByLabel(/Código de entrega/).fill(codes.delivery);
+        await task.getByRole('button',{name:'Confirmar entrega'}).tap();
+        await task.getByText(/Entrega concluída. Obrigado/).waitFor();
+        ok(await task.evaluate(()=>window.gpsRequests)===1 && !courier.errors.length,'entrega concluída após recusar partilha opcional sem voltar a pedir GPS');
+        await courier.context.close();
       } else {
         ok(page.url().includes('/cliente/pagar/'), 'pedido avulso abre pagamento');
       }

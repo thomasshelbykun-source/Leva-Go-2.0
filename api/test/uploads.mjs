@@ -1,4 +1,17 @@
 import { join } from 'node:path';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+
+// Tocar no controlo e verificar qual selector o navegador abriu antes de escolher.
+export async function choosePhoto(page, label, files) {
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByLabel(label, {exact:true}).tap(),
+  ]);
+  const capture = await chooser.element().getAttribute('capture');
+  if (capture !== (label === 'Tirar fotografia' ? 'environment' : null)) throw new Error('Selector errado para ' + label);
+  await chooser.setFiles(files);
+}
 
 // O ficheiro grande é gerado no Chromium. Estes testes não lêem fotos de utilizadores.
 async function pickLargeImage(input) {
@@ -21,16 +34,37 @@ async function pickLargeImage(input) {
 
 export async function testUploads({api, open, winner, cli, adminToken, incidentId, PNG, ok}) {
   console.log('Envio de imagens e documentos no telemóvel');
-  const gallery = 'input[type=file]:not([capture])';
+  const gallery = 'input[aria-label="Galeria"]';
+  const docPicker = 'input[aria-label="Ficheiros ou PDF"]';
   const image = {name:'prova.png', mimeType:'image/png', buffer:PNG};
   const width = async page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   for (const app of ['estafeta','cliente']) {
-    const {page,context,errors} = await open(app,'/'+app+'/perfil?app=android');
+    const legacy = app === 'estafeta';
+    const {page,context,errors} = await open(app,'/'+app+'/perfil?app=android',undefined,{
+      hasTouch:true, isMobile:true,
+      userAgent:'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/132 Mobile Safari/537.36 LevaGoApp/2.0' + (legacy ? '' : ' NativePhotoPicker'),
+    });
     page.setDefaultTimeout(15000);
     await page.setViewportSize({width:360,height:800});
     const card = page.locator('.profile-photo');
     const picker = card.locator(gallery);
-    await picker.setInputFiles(image);
+    ok(await picker.getAttribute('accept') === (legacy ? null : 'image/*'), 'selector da galeria compatível com Android ' + (legacy ? 'anterior' : 'actual'));
+    await choosePhoto(page, 'Tirar fotografia', image);
+    await card.getByRole('button',{name:'Cancelar'}).click();
+    await choosePhoto(page, 'Ficheiros', {...image,mimeType:'application/octet-stream'});
+    await card.getByRole('button',{name:'Cancelar'}).click();
+    const dir = await mkdtemp(join(tmpdir(), 'levago-fotos-'));
+    try {
+      const path = join(dir, 'A minha fotografia.png');
+      await writeFile(path, PNG);
+      for (let attempt=0; attempt<2; attempt++) {
+        await choosePhoto(page,'Galeria',path);
+        await card.getByRole('button',{name:'Guardar fotografia'}).waitFor();
+        if (!attempt) await card.getByRole('button',{name:'Cancelar'}).click();
+      }
+    } finally {
+      await rm(dir,{recursive:true,force:true});
+    }
     await card.getByRole('button',{name:'Guardar fotografia'}).click();
     await card.getByText('Fotografia guardada.').waitFor();
     await page.reload();
@@ -43,13 +77,11 @@ export async function testUploads({api, open, winner, cli, adminToken, incidentI
       await page.getByRole('link',{name:'Candidatura e documentos'}).click();
       await page.getByLabel('Tipo de documento').selectOption('outro');
       const send = page.getByRole('button',{name:'Enviar Outro'});
-      await page.locator(gallery).setInputFiles({name:'vazio.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(0)});
-      await send.click();
+      await page.locator(docPicker).setInputFiles({name:'vazio.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(0)});
       await page.getByText(/ficheiro está vazio/).waitFor();
-      await page.locator(gallery).setInputFiles({name:'grande.pdf',mimeType:'application/pdf',buffer:Buffer.concat([Buffer.from('%PDF-1.4'), Buffer.alloc(4194304)])});
-      await send.click();
+      await page.locator(docPicker).setInputFiles({name:'grande.pdf',mimeType:'application/pdf',buffer:Buffer.concat([Buffer.from('%PDF-1.4'), Buffer.alloc(4194304)])});
       await page.getByText(/O PDF tem mais de 4 MB/).waitFor();
-      ok(await send.isEnabled(),'PDF acima do limite tem aviso e permite seleccionar outro ficheiro');
+      ok(await send.isDisabled() && await page.locator(gallery).isEnabled(),'PDF acima do limite tem aviso e permite seleccionar outro ficheiro');
       const originalSize = await pickLargeImage(page.locator(gallery));
       const response = page.waitForResponse(r=>r.url().endsWith('/v1/courier/documents') && r.request().method()==='POST');
       await send.click();
@@ -76,7 +108,9 @@ export async function testUploads({api, open, winner, cli, adminToken, incidentI
   const detail = async () => (await api('GET','/incidents/'+incidentId,{token:cli.token})).data;
   const before = (await detail()).photos.length;
   await page.getByLabel('Responder ou acrescentar informação').fill('Envio o comprovativo e uma fotografia.');
-  await page.locator(gallery).setInputFiles([image,pdf,{...image,name:'retirar.png'}]);
+  await page.locator(gallery).setInputFiles([image,{...image,name:'retirar.png'}]);
+  await page.getByRole('button',{name:'Remover retirar.png'}).waitFor();
+  await page.locator(docPicker).setInputFiles(pdf);
   await page.getByRole('button',{name:'Remover retirar.png'}).click();
   if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'upload-cliente.png'),fullPage:true});
   const send = page.getByRole('button',{name:'Enviar resposta'});

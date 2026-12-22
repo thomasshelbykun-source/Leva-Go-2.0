@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -44,6 +45,13 @@ class LevaGoApp extends StatelessWidget {
       home: const SiteScreen(),
     );
   }
+}
+
+// O WebView indica a câmara com capture. Não pedir acesso a toda a biblioteca.
+ImageSource? photoSource(FileSelectorParams params) {
+  final types = params.acceptTypes.map((t) => t.trim().toLowerCase()).where((t) => t.isNotEmpty);
+  if (types.isEmpty || !types.every((t) => t.startsWith('image/'))) return null;
+  return params.isCaptureEnabled ? ImageSource.camera : ImageSource.gallery;
 }
 
 class SiteScreen extends StatefulWidget {
@@ -132,7 +140,7 @@ class _SiteScreenState extends State<SiteScreen> {
     // «LevaGoApp» no user agent: o site sabe que está na app, mesmo sem o parâmetro.
     await _web.enableZoom(false);
     final ua = await _web.getUserAgent();
-    await _web.setUserAgent('${ua ?? ''} LevaGoApp/2.0'.trim());
+    await _web.setUserAgent('${ua ?? ''} LevaGoApp/2.0 NativePhotoPicker'.trim());
     // Limpa ficheiros antigos guardados pela WebView: cada abertura usa a versão publicada do site.
     await _web.clearCache();
     _armWatchdog();
@@ -141,13 +149,35 @@ class _SiteScreenState extends State<SiteScreen> {
 
   /// Documentos do estafeta e fotos: o site pede um ficheiro, a app abre o seletor do telemóvel.
   Future<List<String>> _pickFiles(FileSelectorParams params) async {
-    final onlyImages = params.acceptTypes.isNotEmpty && params.acceptTypes.every((t) => t.startsWith('image/'));
-    final result = await FilePicker.platform.pickFiles(
-      allowMultiple: params.mode == FileSelectorMode.openMultiple,
-      type: onlyImages ? FileType.image : FileType.any,
-    );
-    if (result == null) return [];
-    return result.files.where((f) => f.path != null).map((f) => Uri.file(f.path!).toString()).toList();
+    final multiple = params.mode == FileSelectorMode.openMultiple;
+    final source = photoSource(params);
+    try {
+      if (source != null) {
+        final picker = ImagePicker();
+        if (multiple && source == ImageSource.gallery) {
+          final images = await picker.pickMultiImage(
+            maxWidth: 2560, maxHeight: 2560, requestFullMetadata: false,
+          );
+          return images.map((image) => Uri.file(image.path).toString()).toList();
+        }
+        final image = await picker.pickImage(
+          source: source, maxWidth: 2560, maxHeight: 2560, requestFullMetadata: false,
+        );
+        return image == null ? [] : [Uri.file(image.path).toString()];
+      }
+      final result = await FilePicker.platform.pickFiles(allowMultiple: multiple);
+      if (result == null) return [];
+      final paths = result.paths.whereType<String>().where((path) => path.isNotEmpty);
+      if (paths.isNotEmpty) return paths.map((path) => Uri.file(path).toString()).toList();
+    } on Exception {
+      // Devolver sempre o controlo ao WebView para permitir uma nova tentativa.
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Não foi possível abrir a selecção. Tente outra opção de envio.'),
+      ));
+    }
+    return [];
   }
 
   Future<void> _back() async {

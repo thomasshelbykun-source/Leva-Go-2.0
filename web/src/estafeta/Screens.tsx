@@ -243,23 +243,56 @@ export function CourierHome() {
 }
 
 // ------------------------------------------------------------------ Tarefa: detalhe, aceitar, recolha, entrega, incidente
-/** Partilha a posição só durante a entrega activa (a API recusa fora disso). */
-function useShareLocation(active: boolean) {
+// A autorização é específica desta tarefa e nunca é pedida ao aceitar ou enviar provas.
+function useShareLocation(orderId?: string) {
   const { api } = useSession();
-  const last = useRef(0);
+  const [consent, setConsent] = useState<string>();
+  const [error, setError] = useState('');
+  const latest = useRef<GeolocationPosition | null>(null);
+  const sharing = !!orderId && consent === orderId;
+
   useEffect(() => {
-    if (!active || !navigator.geolocation) return;
-    const id = navigator.geolocation.watchPosition(
-      (p) => {
-        if (Date.now() - last.current < 20_000) return;
-        last.current = Date.now();
-        void api.post('/courier/location', { lat: p.coords.latitude, lon: p.coords.longitude, accuracy_m: p.coords.accuracy }).catch(() => null);
-      },
-      () => null,
-      { enableHighAccuracy: true, maximumAge: 10_000 },
-    );
-    return () => navigator.geolocation.clearWatch(id);
-  }, [active, api]);
+    setConsent(undefined);
+    setError('');
+  }, [orderId]);
+
+  useEffect(() => {
+    if (!sharing) return;
+    let active = true;
+    let last = 0;
+    const failed = () => {
+      if (!active) return;
+      latest.current = null;
+      setConsent(undefined);
+      setError('Não foi possível partilhar a localização. Pode continuar a entrega sem GPS.');
+    };
+    try {
+      const geo = navigator.geolocation;
+      if (!geo) return failed();
+      const watch = geo.watchPosition(p => {
+        if (!active) return;
+        latest.current = p;
+        if (Date.now() - last < 20_000) return;
+        last = Date.now();
+        void api.post('/courier/location', {
+          order_id: orderId, lat: p.coords.latitude, lon: p.coords.longitude, accuracy_m: p.coords.accuracy,
+        }).then(r => { if (!r.stored) failed(); }).catch(failed);
+      }, failed, { enableHighAccuracy: true, maximumAge: 10_000, timeout: 20_000 });
+      return () => {
+        active = false;
+        latest.current = null;
+        geo.clearWatch(watch);
+      };
+    } catch {
+      failed();
+    }
+  }, [sharing, orderId, api]);
+
+  const coordinates = () => {
+    const p = latest.current;
+    return sharing && p && Date.now() - p.timestamp < 30_000 ? { lat: p.coords.latitude, lon: p.coords.longitude } : {};
+  };
+  return { sharing, error, coordinates, toggle: () => { setError(''); setConsent(sharing ? undefined : orderId); } };
 }
 
 export function Task() {
@@ -275,13 +308,9 @@ export function Task() {
   const [cash, setCash] = useState(false);
   const [dialog, setDialog] = useState<'decline' | 'incident' | null>(null);
   const [incident, setIncident] = useState({ kind: 'destinatario_ausente', fail: false });
-  useShareLocation(!!q.data?.mine && ['ACEITE', 'RECOLHIDO', 'EM_TRANSPORTE'].includes(q.data?.status));
+  const active = q.data?.id === id && q.data?.mine && ['ACEITE', 'RECOLHIDO', 'EM_TRANSPORTE'].includes(q.data.status);
+  const location = useShareLocation(active ? id : undefined);
 
-  const here = () =>
-    new Promise<{ lat?: number; lon?: number }>((res) => {
-      if (!navigator.geolocation) return res({});
-      navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lon: p.coords.longitude }), () => res({}), { timeout: 5000 });
-    });
   const step = async (fn: () => Promise<unknown>) => {
     if (await a.run(fn)) {
       photos.clear();
@@ -388,7 +417,7 @@ export function Task() {
                         kind="danger"
                         busy={a.busy}
                         disabled={photos.invalid || photos.count < minPhotos}
-                        onClick={() => step(async () => api.post(`/courier/orders/${o.id}/pickup`, { packaging_condition: insp.packaging, external_match: insp.match, photo_keys: await photos.upload(), notes: insp.notes || undefined, ...(await here()) }))}
+                        onClick={() => step(async () => api.post(`/courier/orders/${o.id}/pickup`, { packaging_condition: insp.packaging, external_match: insp.match, photo_keys: await photos.upload(), notes: insp.notes || undefined, ...location.coordinates() }))}
                       >
                         Suspender e reportar
                       </Button>
@@ -402,7 +431,7 @@ export function Task() {
                               packaging_condition: insp.packaging, external_match: insp.match, photo_keys: await photos.upload(),
                               pickup_code: insp.pcode || undefined, seal_code: insp.seal.trim() || undefined,
                               measured_weight_kg: insp.weight ? Number(insp.weight.replace(',', '.')) : undefined, weight_method: insp.weight ? 'balanca' : undefined,
-                              notes: insp.notes || undefined, ...(await here()),
+                              notes: insp.notes || undefined, ...location.coordinates(),
                             }),
                           )
                         }
@@ -458,7 +487,7 @@ export function Task() {
                           kind="danger"
                           busy={a.busy}
                           disabled={photos.invalid || photos.count < minPhotos}
-                          onClick={() => step(async () => api.post(`/courier/orders/${o.id}/deliver`, { packaging_condition: insp.packaging, recipient_verdict: insp.verdict, seal_code: insp.seal.trim() || undefined, photo_keys: await photos.upload(), notes: insp.notes || undefined, ...(await here()) }))}
+                          onClick={() => step(async () => api.post(`/courier/orders/${o.id}/deliver`, { packaging_condition: insp.packaging, recipient_verdict: insp.verdict, seal_code: insp.seal.trim() || undefined, photo_keys: await photos.upload(), notes: insp.notes || undefined, ...location.coordinates() }))}
                         >
                           Registar problema na entrega
                         </Button>
@@ -480,7 +509,7 @@ export function Task() {
                             step(async () =>
                               api.post(`/courier/orders/${o.id}/deliver`, {
                                 code, packaging_condition: 'intacta', recipient_verdict: 'sem_anomalias', seal_code: insp.seal.trim() || undefined,
-                                cash_collected: cash, photo_keys: await photos.upload(), ...(await here()),
+                                cash_collected: cash, photo_keys: await photos.upload(), ...location.coordinates(),
                               }),
                             )
                           }
@@ -505,10 +534,16 @@ export function Task() {
               {o.status === 'ENTREGUE' && <Notice tone="ok">Entrega concluída. Obrigado!</Notice>}
               <ErrorBox error={a.error} />
 
-              {o.mine && ['ACEITE', 'RECOLHIDO', 'EM_TRANSPORTE'].includes(o.status) && (
-                <Button kind="ghost" onClick={() => setDialog('incident')}>
-                  Reportar problema
-                </Button>
+              {active && (
+                <>
+                  <Button type="button" kind="secondary" aria-pressed={location.sharing} onClick={location.toggle}>
+                    {location.sharing ? 'Parar de enviar localização' : 'Partilhar localização (opcional)'}
+                  </Button>
+                  {location.error && <small role="status">{location.error}</small>}
+                  <Button kind="ghost" onClick={() => setDialog('incident')}>
+                    Reportar problema
+                  </Button>
+                </>
               )}
               {o.mine && o.events.length > 0 && (
                 <Card>
