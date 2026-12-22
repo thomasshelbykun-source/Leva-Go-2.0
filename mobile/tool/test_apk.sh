@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 apk=${1:?Indique o APK}
-package=mz.levago.levago
+package=${2:?Indique o identificador do pacote}
+previous=${3:?Indique o APK 2.0.29}
+adb install "$previous"
+adb shell dumpsys package mz.levago.levago | grep -F 'versionName=2.0.29'
 adb install -r "$apk"
+adb shell dumpsys package "$package" | grep -F "versionName=2.0.$GITHUB_RUN_NUMBER"
+if [[ "$package" == mz.levago.levago.teste ]]; then
+  adb shell dumpsys package mz.levago.levago | grep -F 'versionName=2.0.29'
+fi
 component=$(adb shell cmd package resolve-activity --brief "$package" | tr -d '\r' | tail -1)
 [[ "$component" == "$package/"* ]]
 adb shell am start -W -n "$component" | tee "$RUNNER_TEMP/levago-start.log"
