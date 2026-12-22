@@ -33,27 +33,10 @@ jobs:
           grep -F '6e03df23444a5f28de99ee3128051e9b276580e8141757af764373e67687092c' "$RUNNER_TEMP/cert"
       - name: Distribuir apenas o teste da versão 2.0.35
         if: inputs.validar_apenas != true
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: apk-teste-35
-          target_commitish: fc987b4326d6a135322ad22b573ba3b7a0cffaaf
-          name: LevaGo Teste 2.0.35 para Android
-          prerelease: true
-          make_latest: false
-          overwrite_files: false
-          fail_on_unmatched_files: true
-          files: LevaGo-Teste-2.0.35.apk
-          body: |
-            **LevaGo Teste 2.0.35** inclui a escolha de fotografias da galeria, câmara e ficheiros. Abre o site oficial da LevaGo, com a partilha de localização opcional na entrega.
-
-            - A aplicação de teste instala-se em separado, com sessão própria. Mantém a LevaGo oficial instalada.
-            - Os pedidos, pagamentos e alterações na conta são reais.
-            - O certificado desta compilação é de teste e não permite actualizar a instalação oficial. O endereço de distribuição oficial mantém-se inalterado.
-
-            Instalação e abertura verificadas no Android 15 com a versão 2.0.29 presente. Assinaturas Android v2 e v3 verificadas.
-
-            Identificador Android `mz.levago.levago.teste`
-
-            SHA-256 do ficheiro `40ce7f730d3e27e6b64c33f3f57b8d1f67f59068741e089e4cabe3878a306400`
-
-            [Compilação e teste no GitHub Actions](https://github.com/thomasshelbykun-source/Leva-Go-2.0/actions/runs/51042319224)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view apk-teste-35 -R "$GITHUB_REPOSITORY" --json isPrerelease,tagName |
+            jq -e '.isPrerelease and .tagName == "apk-teste-35"'
+          gh release upload apk-teste-35 LevaGo-Teste-2.0.35.apk -R "$GITHUB_REPOSITORY"
