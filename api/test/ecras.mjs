@@ -482,9 +482,10 @@ export async function testarEcras(ctx) {
       if ((await radios.count()) > 0) await radios.last().check();
       ok(await confirmBtn.isEnabled(), 'Pagamento: Confirmar fica activo depois de escolher o método');
       await confirmBtn.click();
-      await page.waitForURL(/\/cliente\/(pagar|encomendas)\//, { timeout: 15000 }).catch(() => {});
-      await page.waitForLoadState('networkidle');
+      // Uma navegação interna pode estar em networkidle antes de o novo ecrã receber a resposta.
+      await page.waitForURL(covered ? /\/cliente\/encomendas\// : /\/cliente\/pagar\//, { timeout: 15000 });
       if (covered) {
+        await page.getByText('Ivagalane: Casa azul, junto à escola', {exact:true}).first().waitFor({ timeout: 15000 });
         const home = (await api('GET', '/home', {token:ctx.pc.token})).data;
         ok(page.url().includes('/cliente/encomendas/') && home.subscription.remaining === 1, 'vai directo para a encomenda e desconta só uma viagem');
         const id = new URL(page.url()).pathname.split('/').pop();
@@ -521,7 +522,9 @@ export async function testarEcras(ctx) {
         ok(await task.evaluate(()=>window.gpsRequests)===1 && !courier.errors.length,'entrega concluída após recusar partilha opcional sem voltar a pedir GPS');
         await courier.context.close();
       } else {
-        ok(page.url().includes('/cliente/pagar/'), 'pedido avulso abre pagamento');
+        await page.getByText(/^Encomenda LG-/).waitFor({ timeout: 15000 });
+        await page.locator('.price').first().waitFor({ timeout: 15000 });
+        ok(page.url().includes('/cliente/pagar/'), 'pedido avulso abre pagamento com o código e o valor da encomenda');
       }
       ok((await page.locator('body').innerText()).trim().length > 40 && errors.length === 0, 'página seguinte não fica em branco');
       await context.close();
