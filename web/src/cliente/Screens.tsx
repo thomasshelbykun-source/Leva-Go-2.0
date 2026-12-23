@@ -512,7 +512,11 @@ function SaveRecentAddress({ onSaved, addr, setAddr }: { onSaved: () => void; ad
   const a = useAction();
   const places: { key: string; text: string; lat: number; lon: number }[] = [];
   for (const o of recent.data?.items ?? []) {
-    for (const p of [o.pickup, o.dropoff]) if (p?.text && !places.some((x) => x.text === p.text)) places.push({ key: `${o.id}-${places.length}`, ...p });
+    // A lista de moradas guardadas só aceita pontos medidos. Os bairros ficam no histórico.
+    for (const p of [o.pickup, o.dropoff]) {
+      if (p?.text && Number.isFinite(p.lat) && Number.isFinite(p.lon) && !places.some(x => x.text === p.text))
+        places.push({ key: `${o.id}-${places.length}`, ...p });
+    }
   }
   if (!places.length) return null;
   if (!addr) return <Button kind="ghost" onClick={() => setAddr({ label: '' })}>Guardar uma morada recente</Button>;

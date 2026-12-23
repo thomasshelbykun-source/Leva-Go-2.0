@@ -1,29 +1,25 @@
 import { useEffect, useState } from 'react';
 import { exactBairro, matchBairros } from '../../../shared/bairros';
-import { LocationPicker, type Point } from './LocationPicker';
 import { Icon } from '../shared/brand';
 
 export interface Bairro {
   id: string;
   name: string;
   city?: string;
-  needs_point?: boolean;
 }
 
 export interface BairroPoint {
   bairro: Bairro;
   reference: string;
-  point?: Point | null;
 }
 
-export function BairroField({ question, kind, placeholder, bairros, value, onChange, same, refresh }: {
+export function BairroField({ question, kind, placeholder, bairros, value, onChange, refresh }: {
   question: string;
   kind: 'pickup' | 'dropoff';
   placeholder: string;
   bairros: Bairro[] | null;
   value: BairroPoint | null;
   onChange: (p: BairroPoint | null) => void;
-  same?: boolean;
   refresh: () => void;
 }) {
   const [text, setText] = useState(value?.bairro.name ?? '');
@@ -48,7 +44,6 @@ export function BairroField({ question, kind, placeholder, bairros, value, onCha
     if (!exact) onChange(null);
     else if (exact.id !== value?.bairro.id) select(exact);
   };
-  const needPoint = !!value && (value.bairro.needs_point || same);
   return (
     <div className="stack-sm" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}>
       <h3 className="ad-q">{question}</h3>
@@ -74,13 +69,10 @@ export function BairroField({ question, kind, placeholder, bairros, value, onCha
       {bairros && text.trim().length >= 2 && !value && results.length === 0 && (
         <p className="field-error">Não encontrámos este bairro. Verifique o nome ou <button type="button" className="link" onClick={refresh}>actualize a lista</button>.</p>
       )}
-      {needPoint && value && (
-        <LocationPicker key={value.bairro.id} kind={kind} bairro={value.bairro} same={same}
-          value={value.point ?? null} onChange={point => onChange({ ...value, point })} />
-      )}
       {value && (
         <input className="ad-ref" value={value.reference} maxLength={200}
-          placeholder="Rua, casa ou ponto de referência (opcional)" aria-label="Referência"
+          placeholder="Rua, avenida ou referência (opcional)"
+          aria-label={kind === 'pickup' ? 'Referência de recolha' : 'Referência de entrega'}
           onChange={e => onChange({ ...value, reference: e.target.value })} />
       )}
     </div>

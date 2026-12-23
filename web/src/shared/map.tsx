@@ -25,7 +25,7 @@ export function MapView({
   height?: number;
   onClick?: (lat: number, lon: number) => void;
 }) {
-  if (IN_APP) return null;
+  if (IN_APP || markers.some(p => !Number.isFinite(p.lat) || !Number.isFinite(p.lon))) return null;
   return (
     <Suspense fallback={<div className="map" style={{ height }} aria-hidden="true" />}>
       <LeafletMap markers={markers} route={route} polygons={polygons} height={height} onClick={onClick} />

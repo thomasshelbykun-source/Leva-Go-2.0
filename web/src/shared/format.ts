@@ -4,7 +4,7 @@ const TZ = 'Africa/Maputo';
 export const mt = (cents: number | null | undefined) =>
   `${((cents ?? 0) / 100).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MT`;
 
-export const km = (m: number | null | undefined) => `${((m ?? 0) / 1000).toLocaleString('pt-PT', { maximumFractionDigits: 1 })} km`;
+export const km = (m: number | null | undefined) => m == null ? '—' : `${(m / 1000).toLocaleString('pt-PT', { maximumFractionDigits: 1 })} km`;
 
 export const dateTime = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString('pt-PT', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';

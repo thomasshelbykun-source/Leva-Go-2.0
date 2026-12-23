@@ -194,7 +194,7 @@ export function Receipt() {
                 ['Data', dateTime(r.created_at)],
                 ['Estado', r.status],
                 ['Modalidade', SERVICE[r.service_type]],
-                ['Distância por estrada', `${r.road_distance_km.toLocaleString('pt-PT')} km`],
+                ['Distância por estrada', r.road_distance_km == null ? '—' : `${r.road_distance_km.toLocaleString('pt-PT')} km`],
                 ['Peso', `${r.weight_kg} kg`],
                 ['Recolha', r.pickup],
                 ['Entrega', r.dropoff],

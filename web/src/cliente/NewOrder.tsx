@@ -12,9 +12,8 @@ interface Quote {
   quote_id: string;
   pickup_text?: string;
   dropoff_text?: string;
-  road_distance_m: number;
-  estimated_duration_s: number;
-  route_geometry: { type: string; coordinates: [number, number][] } | null;
+  road_distance_m: number | null;
+  estimated_duration_s: number | null;
   breakdown: { base_cents: number; distance_cents: number; weight_cents: number; minimum_adjust_cents: number; total_cents: number };
   total_cents: number;
   covered_by_subscription: boolean;
@@ -61,6 +60,13 @@ function readDraft(key: string): Draft | null {
     const raw = localStorage.getItem(key);
     const dr = raw ? (JSON.parse(raw) as Draft) : null;
     if (!dr || Date.now() - dr.saved > DRAFT_HOURS * 3_600_000) return null;
+    // Descartar pontos GPS de rascunhos antigos, conservando o bairro e o texto.
+    for (const key of ['pickup', 'dropoff'] as const) {
+      const place = dr[key];
+      if (!place) continue;
+      const { id, name } = place.bairro;
+      dr[key] = { bairro: { id, name }, reference: place.reference ?? '' };
+    }
     return dr;
   } catch {
     return null;
@@ -112,10 +118,7 @@ export function NewOrder() {
   const [idem] = useState(newIdempotencyKey);
   const a = useAction();
 
-  const sameBairro = !!pickup && pickup.bairro.id === dropoff?.bairro.id;
-  const samePoint = !!pickup?.point && !!dropoff?.point && pickup.point.lat === dropoff.point.lat && pickup.point.lon === dropoff.point.lon;
-  const locationsOk = !!pickup && !!dropoff && (!pickup.bairro.needs_point || !!pickup.point) &&
-    (!(dropoff.bairro.needs_point || sameBairro) || !!dropoff.point) && !samePoint;
+  const locationsOk = !!pickup && !!dropoff;
   const [locationNotice, setLocationNotice] = useState('');
 
   // Um rascunho pode referir um bairro entretanto editado ou desactivado pelo ADM.
@@ -126,8 +129,8 @@ export function NewOrder() {
       if (!local) return null;
       const bairro = active.find(b => b.id === local.bairro.id);
       if (!bairro) return null;
-      if (bairro.name === local.bairro.name && bairro.needs_point === local.bairro.needs_point) return local;
-      return { bairro, reference: local.reference, point: null };
+      if (bairro.name === local.bairro.name) return local;
+      return { bairro, reference: local.reference };
     };
     const from = refresh(pickup), to = refresh(dropoff);
     if (from !== pickup || to !== dropoff) {
@@ -183,8 +186,8 @@ export function NewOrder() {
   const getQuote = async () => {
     const q = await a.run(() =>
       api.post<Quote>('/quotes', {
-        pickup: { bairro_id: pickup!.bairro.id, point: pickup!.point, reference: pickup!.reference.trim() || undefined },
-        dropoff: { bairro_id: dropoff!.bairro.id, point: dropoff!.point, reference: dropoff!.reference.trim() || undefined },
+        pickup: { bairro_id: pickup!.bairro.id, reference: pickup!.reference.trim() || undefined },
+        dropoff: { bairro_id: dropoff!.bairro.id, reference: dropoff!.reference.trim() || undefined },
         weight_kg: weight,
         service_type: service,
         scheduled_at: when === 'agendar' ? slot : null,
@@ -321,9 +324,11 @@ export function NewOrder() {
             value={pickup}
             onChange={setPickup}
           />
-          <BairroField kind="dropoff" question="Em que bairro entregamos?" placeholder="Escreve o nome do bairro" bairros={bairros.data} refresh={bairros.reload} value={dropoff} onChange={setDropoff} same={sameBairro} />
+          <BairroField kind="dropoff" question="Em que bairro entregamos?" placeholder="Escreve o nome do bairro" bairros={bairros.data} refresh={bairros.reload} value={dropoff} onChange={setDropoff} />
           {bairros.loading && <small className="cx-note">A carregar os bairros…</small>}
-          {samePoint && <Notice tone="warn">Escolha locais diferentes para a recolha e a entrega.</Notice>}
+          {pickup && pickup.bairro.id === dropoff?.bairro.id && (
+            <small className="cx-note">No mesmo bairro, uma referência em cada local ajuda o estafeta.</small>
+          )}
           <button type="button" className="cx-continue" disabled={bairros.loading || !!bairros.error || !locationsOk} onClick={() => { a.setError(null); setLocationNotice(''); setStep('detalhes'); }}>
             Continuar <Icon name="arrowRight" size={26} />
           </button>
@@ -514,8 +519,8 @@ export function NewOrder() {
                 ['Peso', `${String(weight).replace('.', ',')} kg`],
                 ['Modalidade', service === 'normal' ? 'Normal' : 'Expressa'],
                 ['Quando', when === 'agora' ? 'Agora' : (slots?.find((x) => x.start === slot)?.label ?? 'Agendado')],
-                ['Distância aproximada', km(quote.road_distance_m)],
-                ['Tempo estimado', minutes(quote.estimated_duration_s)],
+                ...(quote.road_distance_m != null ? [['Distância aproximada', km(quote.road_distance_m)]] as [string, string][] : []),
+                ...(quote.estimated_duration_s != null ? [['Tempo estimado', minutes(quote.estimated_duration_s)]] as [string, string][] : []),
               ]}
             />
           </Card>
@@ -536,7 +541,7 @@ export function NewOrder() {
               <KV
                 items={[
                   ['Taxa base', mt(quote.breakdown.base_cents)],
-                  ['Distância', mt(quote.breakdown.distance_cents)],
+                  ['Distância', quote.road_distance_m == null ? 'Sem cobrança por km' : mt(quote.breakdown.distance_cents)],
                   ['Peso', mt(quote.breakdown.weight_cents)],
                   ...(quote.breakdown.minimum_adjust_cents ? ([['Ajuste ao mínimo', mt(quote.breakdown.minimum_adjust_cents)]] as [string, string][]) : []),
                 ]}
