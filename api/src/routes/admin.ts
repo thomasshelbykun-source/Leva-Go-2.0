@@ -420,7 +420,7 @@ r.get('/orders/export.csv', async (c) => {
   const rows = await all(c.env.DB, `${ORDER_LIST_SQL} ${f.sql} ORDER BY o.created_at DESC LIMIT 5000`, ...f.p);
   await c.env.DB.batch([auditStmt(c.env.DB, who(u), 'orders.export', 'orders', null, c.req.url)]);
   const out = rows.map((o) => ({
-    codigo: o.code, estado: STATUS_LABELS[o.status as OrderStatus], modalidade: o.service_type, peso_kg: o.weight_kg, distancia_km: Number(o.road_distance_m) / 1000,
+    codigo: o.code, estado: STATUS_LABELS[o.status as OrderStatus], modalidade: o.service_type, peso_kg: o.weight_kg, distancia_km: o.road_distance_m == null ? '' : Number(o.road_distance_m) / 1000,
     preco_mt: Number(o.price_cents) / 100, pagamento: o.payment_method, estado_pagamento: o.payment_status, cliente: o.customer, estafeta: o.courier ?? '',
     criado_em: o.created_at, agendado_para: o.scheduled_at ?? '',
   }));

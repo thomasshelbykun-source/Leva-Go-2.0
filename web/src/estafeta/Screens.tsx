@@ -228,7 +228,7 @@ export function CourierHome() {
                       </div>
                       <small className="ellipsis">Recolha: {o.pickup.text}</small>
                       <small>
-                        Destino aproximado: {o.dropoff_area.area} · {km(o.road_distance_m)} · {o.weight_kg} kg
+                        Destino aproximado: {o.dropoff_area.area}{o.road_distance_m != null && ` · ${km(o.road_distance_m)}`} · {o.weight_kg} kg
                       </small>
                     </Card>
                   ))}

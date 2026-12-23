@@ -25,15 +25,29 @@ export async function roadRoute(env: Env, from: { lat: number; lon: number }, to
     throw new ApiError(503, 'rotas_indisponiveis', 'Não foi possível calcular a rota agora. Tente de novo dentro de momentos.');
   }
   if (!res.ok) throw new ApiError(503, 'rotas_indisponiveis', 'O serviço de rotas respondeu com erro. Tente de novo.');
-  const data = (await res.json()) as { code: string; routes?: { distance: number; duration: number; geometry?: { coordinates: [number, number][] } }[] };
+  const data = (await res.json().catch(() => null)) as { code: string; routes?: { distance: number; duration: number; geometry?: { coordinates: [number, number][] } }[] } | null;
+  if (!data) throw new ApiError(503, 'rotas_indisponiveis', 'Resposta inválida do serviço de rotas.');
   const r = data.routes?.[0];
   if (data.code !== 'Ok' || !r) throw new ApiError(422, 'rota_inexistente', 'Não existe percurso por estrada entre estes locais.');
+  if (!Number.isFinite(r.distance) || !Number.isFinite(r.duration) || r.duration < 0 || r.distance < 0)
+    throw new ApiError(503, 'rotas_indisponiveis', 'Resposta inválida do serviço de rotas.');
   return {
     distance_m: Math.round(r.distance),
     duration_s: Math.round(r.duration),
     provider: 'osrm',
-    geometry: r.geometry?.coordinates.map(([lon, lat]) => [lat, lon]),
+    geometry: Array.isArray(r.geometry?.coordinates) && r.geometry.coordinates.every(p => Array.isArray(p) && p.length >= 2)
+      ? r.geometry.coordinates.map(([lon, lat]) => [lat, lon]) : undefined,
   };
+}
+
+// Apenas para dois bairros activos já validados pelo servidor. Moradas livres exigem uma rota.
+export async function bairroRoute(env: Env, from: { lat: number; lon: number }, to: { lat: number; lon: number }): Promise<RouteResult | null> {
+  try {
+    return await roadRoute(env, from, to);
+  } catch (e) {
+    if (e instanceof ApiError && ['rotas_indisponiveis', 'rota_inexistente'].includes(e.code)) return null;
+    throw e;
+  }
 }
 
 /** Só no ambiente de testes automáticos: 1,3 × a distância directa, para resultados previsíveis. */

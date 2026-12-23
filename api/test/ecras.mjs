@@ -260,50 +260,35 @@ export async function testarEcras(ctx) {
       ok(await ficha.evaluate(()=>document.documentElement.scrollWidth<=innerWidth) && !errors.length && !supervisor.errors.length,'registo pelo ADM e activação pelo super ADM persistem ao reabrir a ficha');
       await supervisor.context.close();
     }
-    console.log('Bairro só com nome, pesquisa no Android e entrega no mesmo bairro');
+    console.log('Recolha e entrega só por bairro, sem mapa nem GPS');
     {
-      const created = await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Floresta   Teste' } });
-      const { page, context, errors } = await open('cliente', '/cliente/nova?app=android');
-      const fields = page.getByPlaceholder('Escreve o nome do bairro');
+      const created = await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Saguar' } });
+      const dest = await api('POST', '/admin/bairros', { token: adminToken, body: { name: 'Ivagalane' } });
+      ok(created.status === 201 && dest.status === 201, 'dois bairros criados só com nome');
+      const web = await open('cliente', '/cliente/nova', undefined, { viewport: {width:360, height:760} });
+      const { page, errors } = web;
+      const geo = [];
+      page.on('request', r => { if (/\/locais|\/places|nominatim|openstreetmap/i.test(r.url())) geo.push(r.url()); });
+      await page.evaluate(() => {
+        window.gpsRequests = 0;
+        const request = () => { window.gpsRequests++; };
+        Object.defineProperty(navigator, 'geolocation', { value:{watchPosition:request,getCurrentPosition:request} });
+      });
+      const inputs = page.getByPlaceholder('Escreve o nome do bairro');
       const next = page.getByRole('button', { name: /Continuar/ }).first();
-      await fields.first().fill('Bairro de Icidua');
-      await fields.nth(1).fill('Floresta Teste');
-      const search = page.getByLabel('Morada de entrega');
-      await search.waitFor();
-      ok(await next.isDisabled() && await page.locator('.leaflet-container').count() === 0, 'novo bairro sem centro indica como escolher uma morada na app');
-      ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'pesquisa de morada cabe no telemóvel');
-      await search.fill('Mercado Central');
-      await page.getByRole('button', { name: 'Procurar', exact: true }).click();
-      await page.getByRole('button', { name: /Mercado Central, Quelimane/ }).click();
-      ok(await next.isEnabled(), 'morada escolhida completa o bairro sem mapa');
-      await page.getByLabel('Referência', { exact: true }).nth(1).fill('Casa azul');
-      await fields.nth(1).fill('Icidua');
-      await page.getByText(/A entrega é no mesmo bairro/).waitFor();
-      ok(await next.isDisabled() && !(await page.getByLabel('Referência', { exact: true }).nth(1).inputValue()), 'mudar de bairro limpa a morada e a referência antigas');
-      await search.fill('Mercado');
-      await search.press('Enter');
-      await page.getByRole('button', { name: /Mercado, Quelimane/ }).click();
-      ok(await next.isEnabled(), 'locais distintos no mesmo bairro permitem avançar');
-      await next.click();
-      await page.getByText('Dados da encomenda').waitFor();
-      ok(errors.length === 0, 'bairros no Android sem erros');
-      await context.close();
-
-      const web = await open('cliente', '/cliente/nova');
-      const centre = { lat: -17.867, lon: 36.889, label: 'Floresta Teste, Quelimane' };
-      await web.page.route('**/v1/bairros/' + created.data.id + '/locais', route => route.fulfill({json:{centre, options:[centre]}}));
-      const inputs = web.page.getByPlaceholder('Escreve o nome do bairro');
-      await inputs.first().fill('Floresta Teste');
-      await web.page.getByText('Centro de Floresta Teste').waitFor();
-      await web.page.getByRole('button', { name: 'Alterar local' }).first().click();
-      await web.page.getByLabel('Morada de recolha').waitFor();
-      ok(await web.page.getByText(/no mapa/i).count() === 0 && await web.page.getByText('Usar a minha localização').count() === 1, 'site permite localização e pesquisa sem opção de mapa');
-      await inputs.first().fill('Icidua');
-      await inputs.first().fill('Floresta Teste');
-      await web.page.getByText('Centro de Floresta Teste').waitFor();
-      await inputs.nth(1).fill('Coalane');
-      ok(await web.page.getByRole('button', { name: /Continuar/ }).first().isEnabled(), 'centro identificado dispensa passos adicionais');
-      if (process.env.E2E_SHOTS) await web.page.screenshot({path:join(process.env.E2E_SHOTS, 'bairro-centro.png'), fullPage:true});
+      await inputs.first().fill('Saguar');
+      ok(await next.isDisabled(), 'é preciso escolher o bairro de entrega');
+      await inputs.nth(1).fill('Ivagalane');
+      ok(await next.isEnabled(), 'Saguar para Ivagalane permite continuar só com os bairros');
+      await page.getByLabel('Referência de entrega').fill('Casa azul');
+      await inputs.nth(1).fill('Saguar');
+      await page.getByText(/No mesmo bairro/).waitFor();
+      ok(await next.isEnabled() && !(await page.getByLabel('Referência de entrega').inputValue()), 'entrega no mesmo bairro permitida e referência anterior removida');
+      await inputs.nth(1).fill('Ivagalane');
+      ok(await page.locator('.leaflet-container').count() === 0 && await page.getByText(/minha localização|no mapa|procurar|escolha um local/i).count() === 0, 'formulário sem pesquisa no mapa ou botão de localização');
+      ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'campos cabem no telemóvel');
+      if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS, 'bairro-centro.png'), fullPage:true});
+      ok(await page.evaluate(() => window.gpsRequests) === 0 && !geo.length && !errors.length, 'sem consulta de GPS ou de geocodificação');
       await web.page.route('**/v1/bairros', async route => {
         const response = await route.fetch();
         const list = await response.json();
@@ -455,6 +440,14 @@ export async function testarEcras(ctx) {
       await fields.nth(1).fill('Bairro que não existe');
       ok(await page.getByText('Não encontrámos este bairro').isVisible(), 'Locais: bairro desconhecido mostra aviso');
       await fields.nth(1).fill('Coalane');
+      if (covered) {
+        await fields.first().fill('Saguar');
+        await fields.nth(1).fill('Ivagalane');
+        await page.getByLabel('Referência de recolha').fill('Avenida 25 de Setembro');
+        await page.getByLabel('Referência de entrega').fill('Casa azul, junto à escola');
+        await shot('1-bairros');
+      }
+      const requestedQuote = page.waitForRequest(r => r.url().endsWith('/v1/quotes') && r.method() === 'POST');
       await page.getByRole('button', { name: /Continuar/ }).first().click();
       ok(await page.getByText('Dados da encomenda').isVisible(), 'Encomenda: passo 2 abre depois dos bairros');
       await shot('2-encomenda');
@@ -475,7 +468,9 @@ export async function testarEcras(ctx) {
       await page.getByText('Resumo').waitFor({ timeout: 15000 });
       await shot('4-pagamento');
       const body = await page.locator('body').innerText();
-      ok(body.includes('Icídua') && body.includes('Coalane'), 'Pagamento: resumo mostra os dois bairros');
+      const sent = (await requestedQuote).postDataJSON();
+      ok([sent.pickup, sent.dropoff].every(p => p.bairro_id && Object.keys(p).every(k => ['bairro_id','reference'].includes(k))), 'a cotação só envia bairro e referência em cada local');
+      ok(covered ? body.includes('Saguar: Avenida 25 de Setembro') && body.includes('Ivagalane: Casa azul, junto à escola') && !body.includes('Distância aproximada') : body.includes('Icídua') && body.includes('Coalane'), 'resumo mostra bairros e referências sem inventar quilómetros');
       const confirmBtn = page.getByRole('button', { name: /Confirmar/ });
       const radios = page.locator('input[name="metodo"]');
       if (covered) {
@@ -487,9 +482,10 @@ export async function testarEcras(ctx) {
       if ((await radios.count()) > 0) await radios.last().check();
       ok(await confirmBtn.isEnabled(), 'Pagamento: Confirmar fica activo depois de escolher o método');
       await confirmBtn.click();
-      await page.waitForURL(/\/cliente\/(pagar|encomendas)\//, { timeout: 15000 }).catch(() => {});
-      await page.waitForLoadState('networkidle');
+      // Uma navegação interna pode estar em networkidle antes de o novo ecrã receber a resposta.
+      await page.waitForURL(covered ? /\/cliente\/encomendas\// : /\/cliente\/pagar\//, { timeout: 15000 });
       if (covered) {
+        await page.getByText('Ivagalane: Casa azul, junto à escola', {exact:true}).first().waitFor({ timeout: 15000 });
         const home = (await api('GET', '/home', {token:ctx.pc.token})).data;
         ok(page.url().includes('/cliente/encomendas/') && home.subscription.remaining === 1, 'vai directo para a encomenda e desconta só uma viagem');
         const id = new URL(page.url()).pathname.split('/').pop();
@@ -505,10 +501,13 @@ export async function testarEcras(ctx) {
           Object.defineProperty(navigator, 'geolocation', {value:{watchPosition:denied,getCurrentPosition:denied,clearWatch:()=>{}}});
         });
         await task.goto(SCREEN_ORIGIN+'/estafeta/tarefa/'+id+'?app=android');
+        await task.getByText(/Zona aproximada: Ivagalane/).waitFor();
+        ok(!(await task.locator('body').innerText()).includes('Casa azul'), 'o estafeta só vê o bairro de destino antes de aceitar');
         await task.getByRole('button',{name:'Aceitar pedido'}).tap();
         await task.getByText('Inspecção na recolha').waitFor();
         await task.waitForLoadState('networkidle');
         ok(await task.evaluate(()=>window.gpsRequests)===0, 'aceita pedido real de teste sem pedir GPS');
+        ok((await task.locator('body').innerText()).includes('Ivagalane: Casa azul, junto à escola'), 'estafeta recebe a referência depois de aceitar');
         await choosePhoto(task,'Galeria',{name:'recolha.png',mimeType:'image/png',buffer:ctx.PNG});
         await task.getByLabel(/Código de recolha/).fill(codes.pickup);
         await task.getByRole('button',{name:'Encomenda recolhida'}).tap();
@@ -523,7 +522,9 @@ export async function testarEcras(ctx) {
         ok(await task.evaluate(()=>window.gpsRequests)===1 && !courier.errors.length,'entrega concluída após recusar partilha opcional sem voltar a pedir GPS');
         await courier.context.close();
       } else {
-        ok(page.url().includes('/cliente/pagar/'), 'pedido avulso abre pagamento');
+        await page.getByText(/^Encomenda LG-/).waitFor({ timeout: 15000 });
+        await page.locator('.price').first().waitFor({ timeout: 15000 });
+        ok(page.url().includes('/cliente/pagar/'), 'pedido avulso abre pagamento com o código e o valor da encomenda');
       }
       ok((await page.locator('body').innerText()).trim().length > 40 && errors.length === 0, 'página seguinte não fica em branco');
       await context.close();

@@ -3,7 +3,7 @@ import { refreshPaySuite } from './payments.js';
 import { createCheckout } from '../lib/paysuite.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
-import { manualInstructions, manualMethods, PAY_DEFAULTS, reversePlace, roadRoute, searchPlaces, startCharge } from '../lib/adapters.js';
+import { bairroRoute, manualInstructions, manualMethods, PAY_DEFAULTS, reversePlace, roadRoute, searchPlaces, startCharge } from '../lib/adapters.js';
 import { checkPhotoKeys, custodySettings, customerCustody, evidenceStmts, INCIDENT_CATEGORIES, INCIDENT_STATUS_LABELS, incidentStmt, newPickupCode, riskStmt } from '../lib/custody.js';
 import {
   addMinutes, all, ApiError, bad, conflict, files, readUpload, getSetting, need, normalizePhone, notFound, nowIso, one, parseJson, run, uuid, v,
@@ -38,7 +38,7 @@ r.get('/places/reverse', async (c) => {
 /** Bairros activos: o cliente escreve o nome do bairro de recolha e de entrega. */
 r.get('/bairros', async (c) => {
   requireRole(c, 'customer');
-  return c.json(await all(c.env.DB, 'SELECT id, name, city, (lat IS NULL) AS needs_point FROM bairros WHERE active = 1 ORDER BY lower(name)'));
+  return c.json(await all(c.env.DB, 'SELECT id, name, city FROM bairros WHERE active = 1 ORDER BY lower(name)'));
 });
 
 // Só os nomes públicos dos bairros entram nesta cache. Uma pesquisa com uma morada pessoal nunca é guardada.
@@ -132,13 +132,16 @@ r.get('/slots', async (c) => {
 });
 
 // ------------------------------------------------------------------ Cotação
+type QuotePlace = { lat: number | null; lon: number | null; text: string };
+const hasCoords = (p: QuotePlace): p is QuotePlace & { lat: number; lon: number } => p.lat != null && p.lon != null;
+
 r.post('/quotes', async (c) => {
   const u = requireRole(c, 'customer');
   const body = (await c.req.json()) as Record<string, unknown>;
   // Dentro do mesmo bairro, usar apenas o centro para ambos daria uma viagem de zero metros.
   const originId = (body?.pickup as { bairro_id?: unknown } | undefined)?.bairro_id;
   const sameBairro = typeof originId === 'string' && originId === (body?.dropoff as { bairro_id?: unknown } | undefined)?.bairro_id;
-  const viaBairro: Record<string, boolean> = {};
+  const viaBairro: Partial<Record<'pickup' | 'dropoff', string>> = {};
   for (const k of ['pickup', 'dropoff'] as const) {
     const p = body?.[k] as { bairro_id?: unknown; reference?: unknown; point?: { lat?: unknown; lon?: unknown; text?: unknown } } | undefined;
     if (p && typeof p === 'object' && 'bairro_id' in p) {
@@ -149,9 +152,10 @@ r.post('/quotes', async (c) => {
       const bairro = await one<{ name: string; lat: number | null; lon: number | null }>(c.env.DB, 'SELECT name, lat, lon FROM bairros WHERE id = ? AND active = 1', p.bairro_id);
       if (!bairro) throw bad('bairro', `O bairro de ${label} não está na nossa área de serviço.`);
       const ref = typeof p.reference === 'string' ? p.reference.trim() : '';
-      if (bairro.lat != null && bairro.lon != null && !(sameBairro && p.point != null)) {
+      // A lista de bairros activos basta. Pontos de clientes antigos continuam sujeitos à cobertura.
+      if (p.point == null || (bairro.lat != null && bairro.lon != null && !sameBairro)) {
         body[k] = { lat: bairro.lat, lon: bairro.lon, text: ref ? `${bairro.name}: ${ref}` : `Bairro ${bairro.name}` };
-        viaBairro[k] = true;
+        viaBairro[k] = p.bairro_id;
       } else {
         const location = p.point;
         if (!location || v.num(-27, -10)(location.lat) || v.num(30, 41)(location.lon)) {
@@ -164,14 +168,14 @@ r.post('/quotes', async (c) => {
     }
   }
   const b = need<{
-    pickup: { lat: number; lon: number; text: string };
-    dropoff: { lat: number; lon: number; text: string };
+    pickup: QuotePlace;
+    dropoff: QuotePlace;
     weight_kg: number;
     service_type: 'normal' | 'expressa';
     scheduled_at?: string | null;
   }>(body, {
-    pickup: point,
-    dropoff: point,
+    pickup: viaBairro.pickup ? v.any() : point,
+    dropoff: viaBairro.dropoff ? v.any() : point,
     weight_kg: (x) => (typeof x === 'number' ? checkWeight(x) : 'Indique o peso.'),
     service_type: v.oneOf('normal', 'expressa'),
     scheduled_at: (x) => (x === undefined || x === null || (typeof x === 'string' && !Number.isNaN(Date.parse(x))) ? null : 'Data inválida.'),
@@ -184,24 +188,35 @@ r.post('/quotes', async (c) => {
   const wErr = checkWeight(b.weight_kg, limits.max_weight_kg);
   if (wErr) throw bad('peso', wErr);
 
-  const zones = await loadZones(c.env.DB);
-  for (const [label, p, k] of [['recolha', b.pickup, 'pickup'], ['destino', b.dropoff, 'dropoff']] as const) {
-    if (viaBairro[k]) continue; // um bairro activo já é área de serviço
-    const cov = coverageFor(p.lat, p.lon, zones);
-    if (!cov.ok) throw bad('fora_cobertura', `Local de ${label}: ${cov.reason}`);
+  const byName = !!viaBairro.pickup && !!viaBairro.dropoff;
+  if (!byName) {
+    const zones = await loadZones(c.env.DB);
+    for (const [label, p, k] of [['recolha', b.pickup, 'pickup'], ['destino', b.dropoff, 'dropoff']] as const) {
+      if (viaBairro[k]) continue;
+      if (!hasCoords(p)) throw bad('bairro', `Escolha o bairro de ${label}.`);
+      const cov = coverageFor(p.lat, p.lon, zones);
+      if (!cov.ok) throw bad('fora_cobertura', `Local de ${label}: ${cov.reason}`);
+    }
   }
 
-  const samePlace = () => bad('locais_iguais', 'A recolha e a entrega ficam no mesmo ponto. Indique uma morada diferente para a entrega.');
-  if (b.pickup.lat === b.dropoff.lat && b.pickup.lon === b.dropoff.lon) throw samePlace();
-  const route = await roadRoute(c.env, b.pickup, b.dropoff);
-  if (route.distance_m === 0) throw samePlace();
-  const dErr = checkRoadDistance(route.distance_m, limits.max_road_distance_m);
-  if (dErr) throw bad('distancia', dErr);
+  // Centros distintos já registados podem informar a tarifa, mas o cliente nunca precisa de um mapa.
+  let measured: Awaited<ReturnType<typeof roadRoute>> | null = null;
+  if (hasCoords(b.pickup) && hasCoords(b.dropoff) &&
+      (b.pickup.lat !== b.dropoff.lat || b.pickup.lon !== b.dropoff.lon)) {
+    measured = await (byName ? bairroRoute : roadRoute)(c.env, b.pickup, b.dropoff);
+  }
+  if (measured?.distance_m === 0) measured = null;
+  if (!measured && !byName) throw bad('locais_iguais', 'Indique locais diferentes ou seleccione os dois bairros.');
+  if (measured) {
+    const dErr = checkRoadDistance(measured.distance_m, limits.max_road_distance_m);
+    if (dErr) throw bad('distancia', dErr);
+  }
+  const route = measured ?? { provider: 'bairros', distance_m: null, duration_s: null, geometry: null };
 
   // Horário: agora (ou na hora agendada) mais a duração estimada tem de caber no turno.
   const start = b.scheduled_at ? new Date(b.scheduled_at) : new Date();
   if (b.scheduled_at && start.getTime() < Date.now()) throw bad('data_passada', 'Não é possível agendar no passado.');
-  const hoursCheck = fitsBusinessHours(start, Math.ceil(route.duration_s / 60) + 20, await loadHours(c.env.DB));
+  const hoursCheck = fitsBusinessHours(start, Math.ceil((route.duration_s ?? 0) / 60) + 20, await loadHours(c.env.DB));
 
   const [pv, sub] = await Promise.all([publishedRates(c.env), activeSubscription(c.env.DB, u.id)]);
   const covered = coversTrip(sub, b.service_type, b.weight_kg);
@@ -210,7 +225,7 @@ r.post('/quotes', async (c) => {
     throw new ApiError(503, 'sem_tarifa', 'Ainda não há tarifa publicada para esta viagem fora do pacote.');
   }
   // Um pacote pago continua a funcionar mesmo antes da publicação do tarifário avulso.
-  const breakdown: PriceBreakdown = rule ? priceFor(rule, route.distance_m, b.weight_kg) : {
+  const breakdown: PriceBreakdown = rule ? priceFor(rule, route.distance_m ?? 0, b.weight_kg) : {
     base_cents: 0, distance_cents: 0, weight_cents: 0, minimum_adjust_cents: 0,
     subscription_discount_cents: 0, total_cents: 0,
   };
@@ -226,11 +241,13 @@ r.post('/quotes', async (c) => {
   await run(
     c.env.DB,
     `INSERT INTO quotes (id, customer_id, pickup_lat, pickup_lon, pickup_text, dropoff_lat, dropoff_lon, dropoff_text, weight_kg, service_type,
-       road_distance_m, estimated_duration_s, route_provider, route_geometry, pricing_version_id, breakdown, total_cents, scheduled_at, expires_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    id, u.id, b.pickup.lat, b.pickup.lon, b.pickup.text, b.dropoff.lat, b.dropoff.lon, b.dropoff.text, b.weight_kg, b.service_type,
+       road_distance_m, estimated_duration_s, route_provider, route_geometry, pricing_version_id, breakdown, total_cents, scheduled_at, expires_at,
+       pickup_bairro_id, dropoff_bairro_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, u.id, measured ? b.pickup.lat : null, measured ? b.pickup.lon : null, b.pickup.text,
+    measured ? b.dropoff.lat : null, measured ? b.dropoff.lon : null, b.dropoff.text, b.weight_kg, b.service_type,
     route.distance_m, route.duration_s, route.provider, route.geometry ? JSON.stringify(route.geometry) : null, pv.id, JSON.stringify(breakdown),
-    breakdown.total_cents, b.scheduled_at ?? null, expires,
+    breakdown.total_cents, b.scheduled_at ?? null, expires, viaBairro.pickup ?? null, viaBairro.dropoff ?? null,
   );
   return c.json({
     quote_id: id,
@@ -305,7 +322,8 @@ r.post('/orders', async (c) => {
   const again = await one<{ id: string }>(c.env.DB, 'SELECT id FROM orders WHERE customer_id = ? AND idempotency_key = ?', u.id, idem);
   if (again) return c.json(await orderDetail(c.env.DB, again.id, u.id), 200);
 
-  const q = await one<Record<string, unknown> & { id: string; total_cents: number; expires_at: string; used_at: string | null; breakdown: string; scheduled_at: string | null; weight_kg: number; service_type: string; road_distance_m: number; estimated_duration_s: number }>(
+  const q = await one<Record<string, unknown> & { id: string; total_cents: number; expires_at: string; used_at: string | null; breakdown: string; scheduled_at: string | null; weight_kg: number; service_type: string; road_distance_m: number | null;
+    estimated_duration_s: number | null; route_provider: string; pickup_bairro_id: string | null; dropoff_bairro_id: string | null }>(
     c.env.DB, 'SELECT * FROM quotes WHERE id = ? AND customer_id = ?', b.quote_id, u.id,
   );
   if (!q) throw notFound('Cotação não encontrada.');
@@ -314,10 +332,15 @@ r.post('/orders', async (c) => {
 
   // Revalidações no servidor (nunca confiar nos valores do cliente).
   const limits = await getSetting(c.env.DB, 'limits', { max_weight_kg: 15, max_road_distance_m: 25000, quote_ttl_minutes: 10 });
-  const dErr = checkRoadDistance(q.road_distance_m, limits.max_road_distance_m) ?? checkWeight(q.weight_kg, limits.max_weight_kg);
+  if (q.pickup_bairro_id && q.dropoff_bairro_id) {
+    const active = await one<{ n: number }>(c.env.DB, 'SELECT count(*)::int AS n FROM bairros WHERE active = 1 AND id IN (?, ?)', q.pickup_bairro_id, q.dropoff_bairro_id);
+    if (active?.n !== (q.pickup_bairro_id === q.dropoff_bairro_id ? 1 : 2)) throw bad('bairro', 'A lista de bairros mudou. Volte a escolher os locais.');
+  }
+  const byName = q.route_provider === 'bairros' && q.road_distance_m == null && q.pickup_bairro_id && q.dropoff_bairro_id;
+  const dErr = (byName ? null : checkRoadDistance(q.road_distance_m ?? 0, limits.max_road_distance_m)) ?? checkWeight(q.weight_kg, limits.max_weight_kg);
   if (dErr) throw bad('limites', dErr);
   const start = q.scheduled_at ? new Date(q.scheduled_at) : new Date();
-  const hours = fitsBusinessHours(start, Math.ceil(q.estimated_duration_s / 60) + 20, await loadHours(c.env.DB));
+  const hours = fitsBusinessHours(start, Math.ceil((q.estimated_duration_s ?? 0) / 60) + 20, await loadHours(c.env.DB));
   if (!hours.ok) throw bad('fora_horario', `${hours.reason} Pode agendar a entrega para outro horário.`);
   if (q.scheduled_at) {
     const cfg = await getSetting(c.env.DB, 'scheduling', { slot_minutes: 60, capacity_per_slot: 5, max_days_ahead: 7, min_lead_minutes: 60 });
@@ -389,8 +412,8 @@ r.post('/orders', async (c) => {
        ${balanceGuard} ON CONFLICT DO NOTHING`,
   ).bind(
     orderId, code, u.id, q.id, idem,
-    JSON.stringify({ text: q.pickup_text, lat: q.pickup_lat, lon: q.pickup_lon, contact: b.pickup_contact ?? null }),
-    JSON.stringify({ text: q.dropoff_text, lat: q.dropoff_lat, lon: q.dropoff_lon }),
+    JSON.stringify({ text: q.pickup_text, bairro_id: q.pickup_bairro_id, lat: q.pickup_lat, lon: q.pickup_lon, contact: b.pickup_contact ?? null }),
+    JSON.stringify({ text: q.dropoff_text, bairro_id: q.dropoff_bairro_id, lat: q.dropoff_lat, lon: q.dropoff_lon }),
     b.recipient_name, normalizePhone(b.recipient_phone), b.category, b.description, b.notes ?? null, q.weight_kg, q.service_type,
     q.road_distance_m, q.total_cents, q.breakdown, q.total_cents === 0 ? 'subscricao' : b.payment_method,
     paymentStatus, status, q.scheduled_at, await sha256(`${orderId}:${deliveryCode}`),
@@ -594,7 +617,7 @@ r.get('/orders/:id/receipt', async (c) => {
     created_at: o.created_at,
     status: o.status_label,
     service_type: o.service_type,
-    road_distance_km: Number(o.road_distance_m) / 1000,
+    road_distance_km: o.road_distance_m == null ? null : Number(o.road_distance_m) / 1000,
     weight_kg: o.weight_kg,
     price_mt: Number(o.price_cents) / 100,
     payment_method: o.payment_method,

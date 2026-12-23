@@ -89,12 +89,17 @@ r.post('/availability', async (c) => {
 
 // ------------------------------------------------------------------ Pedidos
 /** Ponto aproximado (cerca de 1 km) para o estafeta decidir sem ver a morada exacta antes de aceitar. */
-const approx = (p: { lat: number; lon: number; text: string }) => ({ lat: Math.round(p.lat * 100) / 100, lon: Math.round(p.lon * 100) / 100, area: p.text.split(',').slice(-3, -1).join(',').trim() || 'Quelimane' });
+type DeliveryPlace = { lat: number | null; lon: number | null; text: string; bairro_id?: string | null };
+const approx = (p: DeliveryPlace) => ({
+  lat: p.lat == null ? null : Math.round(p.lat * 100) / 100,
+  lon: p.lon == null ? null : Math.round(p.lon * 100) / 100,
+  area: p.bairro_id ? p.text.split(':', 1)[0]!.trim() : p.text.split(',').slice(-3, -1).join(',').trim() || 'Quelimane',
+});
 
 r.get('/orders/available', async (c) => {
   const { u, profile, vehicle } = await requireActiveCourier(c);
   if (!profile?.is_online) return c.json({ online: false, items: [] });
-  const rows = await all<OrderRow & { pickup_snapshot: string; dropoff_snapshot: string; service_type: string; road_distance_m: number; created_at: string; scheduled_at: string | null }>(
+  const rows = await all<OrderRow & { pickup_snapshot: string; dropoff_snapshot: string; service_type: string; road_distance_m: number | null; created_at: string; scheduled_at: string | null }>(
     c.env.DB,
     `SELECT id, code, status, assigned_courier_id, service_type, weight_kg, road_distance_m, price_cents, independent_share_bps, payment_method, payment_status, pickup_snapshot, dropoff_snapshot, created_at, scheduled_at, customer_id
        FROM orders
@@ -111,8 +116,8 @@ r.get('/orders/available', async (c) => {
     items: rows
       .filter((o) => vehicleCanCarry(vehicle, o.weight_kg))
       .map((o) => {
-        const pickup = parseJson<{ lat: number; lon: number; text: string }>(o.pickup_snapshot, null as never);
-        const drop = parseJson<{ lat: number; lon: number; text: string }>(o.dropoff_snapshot, null as never);
+        const pickup = parseJson<DeliveryPlace>(o.pickup_snapshot, null as never);
+        const drop = parseJson<DeliveryPlace>(o.dropoff_snapshot, null as never);
         return {
           id: o.id, code: o.code, status: o.status, offered_to_me: o.status === 'ATRIBUIDO', service_type: o.service_type, weight_kg: o.weight_kg,
           road_distance_m: o.road_distance_m, scheduled_at: o.scheduled_at, created_at: o.created_at,
@@ -154,8 +159,8 @@ r.get('/orders/:id', async (c) => {
   const mine = o.assigned_courier_id === u.id;
   const open = o.status === 'PENDENTE_ATRIBUICAO' && vehicleCanCarry(vehicle, o.weight_kg);
   if (!mine && !open) throw notFound();
-  const pickup = parseJson<{ text: string; lat: number; lon: number; contact: string | null }>(o.pickup_snapshot, null as never);
-  const drop = parseJson<{ text: string; lat: number; lon: number }>(o.dropoff_snapshot, null as never);
+  const pickup = parseJson<DeliveryPlace & { contact: string | null }>(o.pickup_snapshot, null as never);
+  const drop = parseJson<DeliveryPlace>(o.dropoff_snapshot, null as never);
   // Contactos e morada exacta do destino só depois de aceitar.
   const accepted = mine && ACTIVE_COURIER_STATUSES.concat(['FALHA_ENTREGA', 'DEVOLUCAO_PENDENTE'] as OrderStatus[]).includes(o.status);
   const customer = accepted ? await one<{ name: string; phone: string }>(c.env.DB, 'SELECT name, phone FROM users WHERE id = ?', o.customer_id) : null;

@@ -691,15 +691,6 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem;
 .ad-results .icon { flex: none; color: var(--muted); }
 .bairro-results { max-height: min(38vh, 240px); overflow-y: auto; overscroll-behavior: contain; }
 .bairro-results button { min-height: 44px; overflow-wrap: anywhere; }
-.bairro-picker, .bairro-point { padding: .8rem; border-radius: 14px; background: var(--surface-2); }
-.bairro-picker small { font-size: .88rem; line-height: 1.4; }
-.bairro-picker .link, .bairro-point .link { font-weight: 600; min-height: 36px; }
-.bairro-picker .ad-results { margin-top: 0; }
-.bairro-search, .bairro-point { display: flex; gap: .5rem; align-items: center; }
-.bairro-search .ad-ref { min-width: 0; flex: 1; }
-.bairro-search .btn { padding-inline: .75rem; }
-.bairro-point span { flex: 1; overflow-wrap: anywhere; font-size: .9rem; }
-.bairro-point .link { flex-shrink: 0; }
 .ad-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; }
 .ad-btn { display: flex; align-items: center; gap: 0.6rem; min-height: 60px; padding: 0.5rem 0.85rem; border: 1px solid #d3dbe5; border-radius: 16px; background: var(--surface); color: var(--text); font: inherit; font-size: 0.95rem; font-weight: 500; line-height: 1.2; text-align: left; cursor: pointer; }
 .ad-btn .icon { flex: none; }
