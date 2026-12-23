@@ -31,7 +31,9 @@ apksigner sign --ks "$key" --ks-key-alias levago-nova --ks-pass env:LEVAGO_NOVA_
   --out "$tmp/signed.apk" "$src"
 unset LEVAGO_NOVA_PASSWORD
 apksigner verify --verbose --print-certs "$tmp/signed.apk" | tee "$tmp/verify"
-grep -Fxq "Signer #1 certificate SHA-256 digest: $expected" "$tmp/verify"
+apksigner verify --print-certs-pem "$tmp/signed.apk" > "$tmp/cert.pem"
+openssl x509 -in "$tmp/cert.pem" -outform DER -out "$tmp/cert.der"
+echo "$expected  $tmp/cert.der" | sha256sum -c -
 grep -Fxq 'Number of signers: 1' "$tmp/verify"
 grep -Eq '^Verified using v2 scheme .*: true$' "$tmp/verify"
 grep -Eq '^Verified using v3 scheme .*: true$' "$tmp/verify"

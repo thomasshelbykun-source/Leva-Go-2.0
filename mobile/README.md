@@ -20,7 +20,7 @@ O ficheiro fica em **Artifacts** no final da execução. O emulador Android 15 i
 
 Usa **Actions → APK Android → Run workflow** com **preparar_nova** marcado e **validar_apenas** desmarcado. O emulador testa a instalação ao lado da 2.0.29 com uma assinatura temporária. A compilação disponibiliza o ficheiro `aligned.apk` sem assinatura em **Artifacts** durante sete dias. Não distribuas esse ficheiro.
 
-Descarrega e extrai o artefacto da execução que acabaste de verificar. Na máquina privada com a chave, o JDK, `sha256sum` e as ferramentas `aapt2` e `apksigner` do Android SDK no PATH, corre a partir da raiz do repositório
+Descarrega e extrai o artefacto da execução que acabaste de verificar. Na máquina privada com a chave, o JDK, OpenSSL, `sha256sum` e as ferramentas `aapt2` e `apksigner` do Android SDK no PATH, corre a partir da raiz do repositório
 
 ```sh
 bash mobile/tool/assinar_nova.sh aligned.apk /caminho/LevaGo-nova.p12 LevaGo-2.0.apk
