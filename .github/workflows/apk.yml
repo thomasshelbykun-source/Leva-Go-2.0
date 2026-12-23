@@ -1,242 +1,60 @@
 name: APK Android
-
 on:
-  push:
-    branches: [main]
-    paths: ['mobile/**', '.github/workflows/apk.yml']
   workflow_dispatch:
-    inputs:
-      verificar_nova:
-        description: 'Verificar uma edição já assinada no Android 15. Indique só o número final da versão, ou deixe vazio para compilar.'
-        type: string
-        required: false
-      preparar_nova:
-        description: 'Preparar a edição separada LevaGo 2.0 para assinatura privada fora do GitHub.'
-        type: boolean
-        default: false
-      validar_apenas:
-        description: 'Gerar LevaGo Teste para instalar ao lado da aplicação oficial.'
-        type: boolean
-        default: false
-
 permissions:
+  actions: read
   contents: write
-
 jobs:
-  verificar_nova:
-    if: github.event_name == 'workflow_dispatch' && inputs.verificar_nova != ''
+  publicar:
+    if: github.ref == 'refs/heads/build/distribuir-levago-39'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     timeout-minutes: 15
     env:
-      BUILD: ${{ inputs.verificar_nova }}
+      APK: LevaGo-2.0.39.apk
+      APK_SHA: e1273e6ac0e57ba16a97dd4cb7de80dfeeaa8b056c1ea13e85faf61138c28039
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verificar a versão publicada e os dois certificados
+      - name: Recuperar a compilação 39 e conferir o APK assinado
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
-          name="LevaGo-2.0.$BUILD.apk"
-          gh release download "apk-nova-$BUILD" -p "$name" -D "$RUNNER_TEMP"
-          gh release download apk-29 -p LevaGo-2.0.29.apk -D "$RUNNER_TEMP"
-          apk="$RUNNER_TEMP/$name"
-          old="$RUNNER_TEMP/LevaGo-2.0.29.apk"
-          echo "6132f92bfd88e248bb2e7da6bb3286516e0d8e5041baa7bfc5be69ec4cbd894f  $old" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51222716933" |
+            jq -e '.conclusion == "success" and .head_sha == "726b4af6fb8b24147b1b5aacb11d0a905c4dd340"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17617143188/zip" > "$RUNNER_TEMP/39.zip"
+          echo "2dfb28fd823988b5c32c63c83febf65e3b7821719a7685c2ff9502e3380e0d75  $RUNNER_TEMP/39.zip" | sha256sum -c -
+          unzip -p "$RUNNER_TEMP/39.zip" aligned.apk > "$APK"
+          git apply --binary .github/LevaGo39.patch
+          echo "$APK_SHA  $APK" | sha256sum -c -
           sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
-          "$sdk/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/cert"
+          "$sdk/apksigner" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/cert"
           grep -Fx 'Number of signers: 1' "$RUNNER_TEMP/cert"
           grep -Fx "Signer #1 certificate SHA-256 digest: $(cat mobile/tool/nova_cert.sha256)" "$RUNNER_TEMP/cert"
-          "$sdk/apksigner" verify --print-certs "$old" | grep -Fx "Signer #1 certificate SHA-256 digest: $(cat mobile/tool/release_cert.sha256)"
-          "$sdk/zipalign" -P 16 -c 4 "$apk"
-          "$sdk/aapt" dump badging "$apk" > "$RUNNER_TEMP/identidade.txt"
-          grep -F "package: name='mz.levago.levago.nova' versionCode='$BUILD' versionName='2.0.$BUILD'" "$RUNNER_TEMP/identidade.txt"
-          sha256sum "$apk" >> "$GITHUB_STEP_SUMMARY"
-      - name: Activar a aceleração do emulador
+          "$sdk/zipalign" -P 16 -c 4 "$APK"
+          "$sdk/aapt" dump badging "$APK" > "$RUNNER_TEMP/id.txt"
+          grep -F "package: name='mz.levago.levago.nova' versionCode='39' versionName='2.0.39'" "$RUNNER_TEMP/id.txt"
+          gh release download apk-29 -p LevaGo-2.0.29.apk -D "$RUNNER_TEMP"
+          echo "6132f92bfd88e248bb2e7da6bb3286516e0d8e5041baa7bfc5be69ec4cbd894f  $RUNNER_TEMP/LevaGo-2.0.29.apk" | sha256sum -c -
+      - name: Activar aceleração
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Instalar e abrir a edição assinada ao lado da 2.0.29
+      - name: Instalar e abrir o APK definitivo no Android 15
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
-          script: bash mobile/tool/test_apk.sh "$RUNNER_TEMP/LevaGo-2.0.$BUILD.apk" mz.levago.levago.nova "$RUNNER_TEMP/LevaGo-2.0.29.apk" "$BUILD"
-
-  apk:
-    if: github.event_name != 'workflow_dispatch' || inputs.verificar_nova == ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    defaults:
-      run:
-        working-directory: mobile
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - name: Gerar projeto Android
-        run: flutter create --org mz.levago --project-name levago --platforms android .
-      - name: Nome, permissões e endereço
-        run: python3 tool/patch_android.py
-      - run: flutter pub get
-      - name: Ícone e ecrã de abertura
-        run: |
-          dart run flutter_launcher_icons
-          dart run flutter_native_splash:create
-      - run: flutter analyze --no-fatal-infos
-      - run: flutter test
-      - name: Testar a configuração com chaves descartáveis
-        run: python3 -B tool/test_assinatura.py
-      - name: Escolher tipo de APK
-        id: mode
+          script: bash mobile/tool/test_apk.sh "$APK" mz.levago.levago.nova "$RUNNER_TEMP/LevaGo-2.0.29.apk" 39
+      - name: Anexar à pré-versão independente e verificar o ficheiro
         env:
-          PREPARE_NEW: ${{ inputs.preparar_nova && !inputs.validar_apenas }}
-          TEST_ONLY: ${{ inputs.validar_apenas || github.ref != 'refs/heads/main' }}
-          HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-          HAS_PASSWORDS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ "$PREPARE_NEW" == true ]]; then
-            echo 'kind=nova' >> "$GITHUB_OUTPUT"
-            echo 'package=mz.levago.levago.nova' >> "$GITHUB_OUTPUT"
-            echo "filename=LevaGo-2.0.$GITHUB_RUN_NUMBER-validacao.apk" >> "$GITHUB_OUTPUT"
-            echo 'O emulador usa uma assinatura descartável. Assine o artefacto sem assinatura em privado antes de distribuir.' >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "$TEST_ONLY" == true || "$HAS_KEY" != true ]]; then
-            echo 'kind=teste' >> "$GITHUB_OUTPUT"
-            echo 'package=mz.levago.levago.teste' >> "$GITHUB_OUTPUT"
-            echo "filename=LevaGo-Teste-2.0.$GITHUB_RUN_NUMBER.apk" >> "$GITHUB_OUTPUT"
-            echo 'APK de teste separado. Mantém a versão oficial instalada e usa o site de produção.' >> "$GITHUB_STEP_SUMMARY"
-            if [[ "$TEST_ONLY" != true ]]; then
-              echo '::warning::Falta ANDROID_KEYSTORE_BASE64. Só será gerado o APK de teste. Consulte mobile/README.md.'
-            fi
-          elif [[ "$HAS_PASSWORDS" != true ]]; then
-            echo '::error::Faltam credenciais da chave de distribuição. Consulte mobile/README.md.'
-            exit 1
-          else
-            echo 'kind=oficial' >> "$GITHUB_OUTPUT"
-            echo 'package=mz.levago.levago' >> "$GITHUB_OUTPUT"
-            echo "filename=LevaGo-2.0.$GITHUB_RUN_NUMBER.apk" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Compilar e verificar a identidade Android
-        env:
-          MODE: ${{ steps.mode.outputs.kind }}
-          PACKAGE: ${{ steps.mode.outputs.package }}
-        run: |
-          set -euo pipefail
-          python3 tool/prepare_apk.py "$MODE"
-          flutter build apk --release --build-number="$GITHUB_RUN_NUMBER" --build-name="2.0.$GITHUB_RUN_NUMBER"
-          source_apk=build/app/outputs/flutter-apk/app-release.apk
-          if [[ ! -f "$source_apk" ]]; then
-            source_apk=build/app/outputs/apk/release/app-release-unsigned.apk
-          fi
-          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
-          echo "SDK_TOOLS=$sdk" >> "$GITHUB_ENV"
-          "$sdk/zipalign" -P 16 -f 4 "$source_apk" build/aligned.apk
-          "$sdk/aapt" dump badging build/aligned.apk > "$RUNNER_TEMP/identidade.txt"
-          grep -F "package: name='$PACKAGE' versionCode='$GITHUB_RUN_NUMBER' versionName='2.0.$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/identidade.txt"
-          if "$sdk/apksigner" verify build/aligned.apk 2>/dev/null; then
-            echo '::error::A compilação já inclui uma assinatura inesperada.'
-            exit 1
-          fi
-      - name: Assinar em separado e verificar o certificado
-        env:
-          KEYSTORE_B64: ${{ steps.mode.outputs.kind == 'oficial' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ steps.mode.outputs.kind == 'oficial' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
-          ANDROID_KEY_ALIAS: ${{ steps.mode.outputs.kind == 'oficial' && secrets.ANDROID_KEY_ALIAS || '' }}
-          ANDROID_KEY_PASSWORD: ${{ steps.mode.outputs.kind == 'oficial' && secrets.ANDROID_KEY_PASSWORD || '' }}
-          SIGNER_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
-        run: bash tool/assinar_apk.sh "${{ steps.mode.outputs.kind == 'nova' && 'teste' || steps.mode.outputs.kind }}" build/aligned.apk "build/${{ steps.mode.outputs.filename }}"
-      - name: Conferir a versão oficial de referência
-        run: |
-          curl -fsSL --retry 3 https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/download/apk-29/LevaGo-2.0.29.apk -o "$RUNNER_TEMP/anterior.apk"
-          printf '%s  %s\n' 6132f92bfd88e248bb2e7da6bb3286516e0d8e5041baa7bfc5be69ec4cbd894f "$RUNNER_TEMP/anterior.apk" | sha256sum -c -
-          "$SDK_TOOLS/apksigner" verify --print-certs-pem "$RUNNER_TEMP/anterior.apk" > "$RUNNER_TEMP/anterior.pem"
-          openssl x509 -in "$RUNNER_TEMP/anterior.pem" -outform DER -out "$RUNNER_TEMP/anterior.der"
-          printf '%s  %s\n' "$(cat tool/release_cert.sha256)" "$RUNNER_TEMP/anterior.der" | sha256sum -c -
-      - name: Activar aceleração do emulador
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Instalar e abrir o APK assinado
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          script: bash mobile/tool/test_apk.sh "mobile/build/${{ steps.mode.outputs.filename }}" "${{ steps.mode.outputs.package }}" "$RUNNER_TEMP/anterior.apk"
-      - name: Guardar a edição separada para assinatura privada
-        if: steps.mode.outputs.kind == 'nova'
-        uses: actions/upload-artifact@v4
-        with:
-          name: LevaGo-2.0.${{ github.run_number }}-sem-assinatura
-          path: mobile/build/aligned.apk
-          retention-days: 7
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: steps.mode.outputs.kind != 'nova'
-        with:
-          name: ${{ steps.mode.outputs.filename }}
-          path: mobile/build/${{ steps.mode.outputs.filename }}
-          if-no-files-found: error
-      - name: Preparar o endereço permanente da distribuição
-        if: steps.mode.outputs.kind == 'oficial'
-        run: mkdir -p build/latest && cp "build/${{ steps.mode.outputs.filename }}" build/latest/LevaGo.apk
-      - name: Verificar a plataforma que o APK abre
-        if: steps.mode.outputs.kind == 'oficial'
-        run: |
-          curl --fail --silent --show-error --retry 3 https://levago.pages.dev/v1/config |
-            jq -e '.environment == "production" and .api_revision >= 6 and .payment_methods.paysuite == true and .pricing_published == true and .limits.max_road_distance_m == 25000'
-      - name: Publicar na página de versões
-        if: steps.mode.outputs.kind == 'oficial'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: apk-${{ github.run_number }}
-          name: LevaGo Android 2.0.${{ github.run_number }}
-          prerelease: false
-          make_latest: true
-          body: |
-            APK da LevaGo (Cliente, Estafeta e Admin).
-            Abre o site https://levago.pages.dev dentro da app.
-            Certificado de produção verificado durante a compilação.
-          files: mobile/build/LevaGo-2.0.${{ github.run_number }}.apk
-      # Endereço fixo para o botão «Baixar a app Android» do site:
-      # https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/download/apk-latest/LevaGo.apk
-      - name: Actualizar a versão fixa (apk-latest)
-        if: steps.mode.outputs.kind == 'oficial'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: apk-latest
-          name: LevaGo Android (última versão)
-          prerelease: false
-          make_latest: false
-          overwrite_files: true
-          body: |
-            Última versão do APK da LevaGo (2.0.${{ github.run_number }}).
-            O site levago.pages.dev aponta para este ficheiro em «Baixar a app Android».
-          files: mobile/build/latest/LevaGo.apk
-
-      - name: Mostrar o APK verificado no site
-        if: steps.mode.outputs.kind == 'oficial'
-        env:
-          PGDATABASE: ${{ secrets.DATABASE_URL }}
-        run: |
-          test -n "$PGDATABASE"
-          psql -X --set ON_ERROR_STOP=1 --set build="$GITHUB_RUN_NUMBER" <<'SQL'
-          INSERT INTO system_settings (key,value)
-          VALUES ('app', jsonb_build_object('android_release_build', :'build'::integer)::text)
-          ON CONFLICT (key) DO UPDATE SET
-            value=(system_settings.value::jsonb || excluded.value::jsonb)::text,
-            version=system_settings.version+1, updated_at=now_iso()
-          WHERE COALESCE((system_settings.value::jsonb->>'android_release_build')::integer,0) < :'build'::integer;
-          SQL
+          gh release view apk-nova-39 --json isDraft,isPrerelease,tagName | jq -e '.isDraft and .isPrerelease and .tagName == "apk-nova-39"'
+          echo "$APK_SHA  $APK" | sha256sum -c -
+          gh release upload apk-nova-39 "$APK"
+          gh release download apk-nova-39 -p "$APK" -D "$RUNNER_TEMP/distribuicao"
+          echo "$APK_SHA  $RUNNER_TEMP/distribuicao/$APK" | sha256sum -c -
