@@ -6,6 +6,10 @@ on:
     paths: ['mobile/**', '.github/workflows/apk.yml']
   workflow_dispatch:
     inputs:
+      verificar_nova:
+        description: 'Verificar uma edição já assinada no Android 15. Indique só o número final da versão, ou deixe vazio para compilar.'
+        type: string
+        required: false
       preparar_nova:
         description: 'Preparar a edição separada LevaGo 2.0 para assinatura privada fora do GitHub.'
         type: boolean
@@ -19,7 +23,53 @@ permissions:
   contents: write
 
 jobs:
+  verificar_nova:
+    if: github.event_name == 'workflow_dispatch' && inputs.verificar_nova != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      BUILD: ${{ inputs.verificar_nova }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verificar a versão publicada e os dois certificados
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
+          name="LevaGo-2.0.$BUILD.apk"
+          gh release download "apk-nova-$BUILD" -p "$name" -D "$RUNNER_TEMP"
+          gh release download apk-29 -p LevaGo-2.0.29.apk -D "$RUNNER_TEMP"
+          apk="$RUNNER_TEMP/$name"
+          old="$RUNNER_TEMP/LevaGo-2.0.29.apk"
+          echo "6132f92bfd88e248bb2e7da6bb3286516e0d8e5041baa7bfc5be69ec4cbd894f  $old" | sha256sum -c -
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/cert"
+          grep -Fx 'Number of signers: 1' "$RUNNER_TEMP/cert"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $(cat mobile/tool/nova_cert.sha256)" "$RUNNER_TEMP/cert"
+          "$sdk/apksigner" verify --print-certs "$old" | grep -Fx "Signer #1 certificate SHA-256 digest: $(cat mobile/tool/release_cert.sha256)"
+          "$sdk/zipalign" -P 16 -c 4 "$apk"
+          "$sdk/aapt" dump badging "$apk" > "$RUNNER_TEMP/identidade.txt"
+          grep -F "package: name='mz.levago.levago.nova' versionCode='$BUILD' versionName='2.0.$BUILD'" "$RUNNER_TEMP/identidade.txt"
+          sha256sum "$apk" >> "$GITHUB_STEP_SUMMARY"
+      - name: Activar a aceleração do emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Instalar e abrir a edição assinada ao lado da 2.0.29
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: bash mobile/tool/test_apk.sh "$RUNNER_TEMP/LevaGo-2.0.$BUILD.apk" mz.levago.levago.nova "$RUNNER_TEMP/LevaGo-2.0.29.apk" "$BUILD"
+
   apk:
+    if: github.event_name != 'workflow_dispatch' || inputs.verificar_nova == ''
     runs-on: ubuntu-latest
     timeout-minutes: 35
     defaults:

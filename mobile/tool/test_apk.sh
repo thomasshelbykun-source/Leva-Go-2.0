@@ -3,10 +3,11 @@ set -euo pipefail
 apk=${1:?Indique o APK}
 package=${2:?Indique o identificador do pacote}
 previous=${3:?Indique o APK 2.0.29}
+build=${4:-$GITHUB_RUN_NUMBER}
 adb install "$previous"
 adb shell dumpsys package mz.levago.levago | grep -F 'versionName=2.0.29'
 adb install -r "$apk"
-adb shell dumpsys package "$package" | grep -F "versionName=2.0.$GITHUB_RUN_NUMBER"
+adb shell dumpsys package "$package" | grep -F "versionName=2.0.$build"
 if [[ "$package" != mz.levago.levago ]]; then
   adb shell dumpsys package mz.levago.levago | grep -F 'versionName=2.0.29'
 fi
