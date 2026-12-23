@@ -6,6 +6,10 @@ on:
     paths: ['mobile/**', '.github/workflows/apk.yml']
   workflow_dispatch:
     inputs:
+      preparar_nova:
+        description: 'Preparar a edição separada LevaGo 2.0 para assinatura privada fora do GitHub.'
+        type: boolean
+        default: false
       validar_apenas:
         description: 'Gerar LevaGo Teste para instalar ao lado da aplicação oficial.'
         type: boolean
@@ -47,12 +51,18 @@ jobs:
       - name: Escolher tipo de APK
         id: mode
         env:
+          PREPARE_NEW: ${{ inputs.preparar_nova && !inputs.validar_apenas }}
           TEST_ONLY: ${{ inputs.validar_apenas || github.ref != 'refs/heads/main' }}
           HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
           HAS_PASSWORDS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' }}
         run: |
           set -euo pipefail
-          if [[ "$TEST_ONLY" == true || "$HAS_KEY" != true ]]; then
+          if [[ "$PREPARE_NEW" == true ]]; then
+            echo 'kind=nova' >> "$GITHUB_OUTPUT"
+            echo 'package=mz.levago.levago.nova' >> "$GITHUB_OUTPUT"
+            echo "filename=LevaGo-2.0.$GITHUB_RUN_NUMBER-validacao.apk" >> "$GITHUB_OUTPUT"
+            echo 'O emulador usa uma assinatura descartável. Assine o artefacto sem assinatura em privado antes de distribuir.' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$TEST_ONLY" == true || "$HAS_KEY" != true ]]; then
             echo 'kind=teste' >> "$GITHUB_OUTPUT"
             echo 'package=mz.levago.levago.teste' >> "$GITHUB_OUTPUT"
             echo "filename=LevaGo-Teste-2.0.$GITHUB_RUN_NUMBER.apk" >> "$GITHUB_OUTPUT"
@@ -96,7 +106,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ steps.mode.outputs.kind == 'oficial' && secrets.ANDROID_KEY_ALIAS || '' }}
           ANDROID_KEY_PASSWORD: ${{ steps.mode.outputs.kind == 'oficial' && secrets.ANDROID_KEY_PASSWORD || '' }}
           SIGNER_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
-        run: bash tool/assinar_apk.sh "${{ steps.mode.outputs.kind }}" build/aligned.apk "build/${{ steps.mode.outputs.filename }}"
+        run: bash tool/assinar_apk.sh "${{ steps.mode.outputs.kind == 'nova' && 'teste' || steps.mode.outputs.kind }}" build/aligned.apk "build/${{ steps.mode.outputs.filename }}"
       - name: Conferir a versão oficial de referência
         run: |
           curl -fsSL --retry 3 https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/download/apk-29/LevaGo-2.0.29.apk -o "$RUNNER_TEMP/anterior.apk"
@@ -115,7 +125,16 @@ jobs:
           api-level: 35
           arch: x86_64
           script: bash mobile/tool/test_apk.sh "mobile/build/${{ steps.mode.outputs.filename }}" "${{ steps.mode.outputs.package }}" "$RUNNER_TEMP/anterior.apk"
+      - name: Guardar a edição separada para assinatura privada
+        if: steps.mode.outputs.kind == 'nova'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LevaGo-2.0.${{ github.run_number }}-sem-assinatura
+          path: mobile/build/aligned.apk
+          retention-days: 7
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: steps.mode.outputs.kind != 'nova'
         with:
           name: ${{ steps.mode.outputs.filename }}
           path: mobile/build/${{ steps.mode.outputs.filename }}
