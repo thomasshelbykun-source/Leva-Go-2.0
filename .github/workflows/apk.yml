@@ -6,6 +6,14 @@ on:
     paths: ['mobile/**', '.github/workflows/apk.yml']
   workflow_dispatch:
     inputs:
+      verificar_nova:
+        description: 'Verificar uma edição já assinada no Android 15. Indique só o número final da versão, ou deixe vazio para compilar.'
+        type: string
+        required: false
+      preparar_nova:
+        description: 'Preparar a edição separada LevaGo 2.0 para assinatura privada fora do GitHub.'
+        type: boolean
+        default: false
       validar_apenas:
         description: 'Gerar LevaGo Teste para instalar ao lado da aplicação oficial.'
         type: boolean
@@ -15,7 +23,53 @@ permissions:
   contents: write
 
 jobs:
+  verificar_nova:
+    if: github.event_name == 'workflow_dispatch' && inputs.verificar_nova != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      BUILD: ${{ inputs.verificar_nova }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verificar a versão publicada e os dois certificados
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
+          name="LevaGo-2.0.$BUILD.apk"
+          gh release download "apk-nova-$BUILD" -p "$name" -D "$RUNNER_TEMP"
+          gh release download apk-29 -p LevaGo-2.0.29.apk -D "$RUNNER_TEMP"
+          apk="$RUNNER_TEMP/$name"
+          old="$RUNNER_TEMP/LevaGo-2.0.29.apk"
+          echo "6132f92bfd88e248bb2e7da6bb3286516e0d8e5041baa7bfc5be69ec4cbd894f  $old" | sha256sum -c -
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/cert"
+          grep -Fx 'Number of signers: 1' "$RUNNER_TEMP/cert"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $(cat mobile/tool/nova_cert.sha256)" "$RUNNER_TEMP/cert"
+          "$sdk/apksigner" verify --print-certs "$old" | grep -Fx "Signer #1 certificate SHA-256 digest: $(cat mobile/tool/release_cert.sha256)"
+          "$sdk/zipalign" -P 16 -c 4 "$apk"
+          "$sdk/aapt" dump badging "$apk" > "$RUNNER_TEMP/identidade.txt"
+          grep -F "package: name='mz.levago.levago.nova' versionCode='$BUILD' versionName='2.0.$BUILD'" "$RUNNER_TEMP/identidade.txt"
+          sha256sum "$apk" >> "$GITHUB_STEP_SUMMARY"
+      - name: Activar a aceleração do emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Instalar e abrir a edição assinada ao lado da 2.0.29
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: bash mobile/tool/test_apk.sh "$RUNNER_TEMP/LevaGo-2.0.$BUILD.apk" mz.levago.levago.nova "$RUNNER_TEMP/LevaGo-2.0.29.apk" "$BUILD"
+
   apk:
+    if: github.event_name != 'workflow_dispatch' || inputs.verificar_nova == ''
     runs-on: ubuntu-latest
     timeout-minutes: 35
     defaults:
@@ -47,12 +101,18 @@ jobs:
       - name: Escolher tipo de APK
         id: mode
         env:
+          PREPARE_NEW: ${{ inputs.preparar_nova && !inputs.validar_apenas }}
           TEST_ONLY: ${{ inputs.validar_apenas || github.ref != 'refs/heads/main' }}
           HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
           HAS_PASSWORDS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' }}
         run: |
           set -euo pipefail
-          if [[ "$TEST_ONLY" == true || "$HAS_KEY" != true ]]; then
+          if [[ "$PREPARE_NEW" == true ]]; then
+            echo 'kind=nova' >> "$GITHUB_OUTPUT"
+            echo 'package=mz.levago.levago.nova' >> "$GITHUB_OUTPUT"
+            echo "filename=LevaGo-2.0.$GITHUB_RUN_NUMBER-validacao.apk" >> "$GITHUB_OUTPUT"
+            echo 'O emulador usa uma assinatura descartável. Assine o artefacto sem assinatura em privado antes de distribuir.' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$TEST_ONLY" == true || "$HAS_KEY" != true ]]; then
             echo 'kind=teste' >> "$GITHUB_OUTPUT"
             echo 'package=mz.levago.levago.teste' >> "$GITHUB_OUTPUT"
             echo "filename=LevaGo-Teste-2.0.$GITHUB_RUN_NUMBER.apk" >> "$GITHUB_OUTPUT"
@@ -96,7 +156,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ steps.mode.outputs.kind == 'oficial' && secrets.ANDROID_KEY_ALIAS || '' }}
           ANDROID_KEY_PASSWORD: ${{ steps.mode.outputs.kind == 'oficial' && secrets.ANDROID_KEY_PASSWORD || '' }}
           SIGNER_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
-        run: bash tool/assinar_apk.sh "${{ steps.mode.outputs.kind }}" build/aligned.apk "build/${{ steps.mode.outputs.filename }}"
+        run: bash tool/assinar_apk.sh "${{ steps.mode.outputs.kind == 'nova' && 'teste' || steps.mode.outputs.kind }}" build/aligned.apk "build/${{ steps.mode.outputs.filename }}"
       - name: Conferir a versão oficial de referência
         run: |
           curl -fsSL --retry 3 https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/download/apk-29/LevaGo-2.0.29.apk -o "$RUNNER_TEMP/anterior.apk"
@@ -115,7 +175,16 @@ jobs:
           api-level: 35
           arch: x86_64
           script: bash mobile/tool/test_apk.sh "mobile/build/${{ steps.mode.outputs.filename }}" "${{ steps.mode.outputs.package }}" "$RUNNER_TEMP/anterior.apk"
+      - name: Guardar a edição separada para assinatura privada
+        if: steps.mode.outputs.kind == 'nova'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LevaGo-2.0.${{ github.run_number }}-sem-assinatura
+          path: mobile/build/aligned.apk
+          retention-days: 7
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: steps.mode.outputs.kind != 'nova'
         with:
           name: ${{ steps.mode.outputs.filename }}
           path: mobile/build/${{ steps.mode.outputs.filename }}
