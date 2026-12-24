@@ -3,7 +3,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/play-bundle.yml
-      - scripts/google-play/check_bundle.py
+      - 'scripts/google-play/**'
   workflow_dispatch:
     inputs:
       version_code:
@@ -70,6 +70,7 @@ jobs:
           cp build/app/outputs/bundle/release/app-release.aab "$aab"
           java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle="$aab"
           java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle="$aab" --module=base > "$RUNNER_TEMP/play-manifest.xml"
+          python3 -B ../scripts/google-play/test_check_bundle.py
           python3 ../scripts/google-play/check_bundle.py "$aab" "$RUNNER_TEMP/play-manifest.xml" "$CODE"
           sha256sum "$aab" > "$aab.sha256"
           cat "$aab.sha256"
