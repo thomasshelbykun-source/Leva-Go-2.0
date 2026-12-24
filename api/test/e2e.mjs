@@ -95,6 +95,8 @@ async function main() {
     const adm = await register('Ana Admin', '841000001');
     await adminSql(dbUrl, `INSERT INTO user_roles (user_id, role) VALUES ('${adm.user.id}','super_admin'),('${adm.user.id}','admin')`);
     const adminToken = await login('841000001', 'admin');
+    ok((await api('POST','/account/delete',{token:adm.token,body:{password:'segredo123',confirm_user_id:adm.user.id}})).status===403,
+       'uma sessão de cliente não permite eliminar uma conta administrativa');
     ok(!!adminToken, 'super-admin entra no painel');
     const adm2 = await register('Bruno Admin', '841000002');
     ok((await api('POST', '/admin/admins', { token: adminToken, body: { phone: '841000002', role: 'admin', grant: true, reason: 'Segundo administrador' } })).status === 200, 'super-admin cria segundo admin');
@@ -439,6 +441,8 @@ async function main() {
     await api('POST', `/payments/intents/${p_sp2.data.id}/simulate`, { token: pc.token, body: { outcome: 'succeeded' } });
     const p_h1 = await api('GET', '/home', { token: pc.token });
     ok(!p_h1.data.needs_plan && p_h1.data.subscription.remaining === 3, 'com plano activo a página inicial mostra o saldo (3)');
+    ok((await api('POST','/account/delete',{token:pc.token,body:{password:'segredo123',confirm_user_id:pc.user.id}})).data.error==='credito_activo',
+       'viagens pagas por utilizar ficam protegidas');
     const p_qn2 = await api('POST', '/quotes', { token: pc.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'normal' } });
     ok(p_qn2.data.total_cents === 0 && p_qn2.data.breakdown.plan_unit, 'Normal com plano: sem custo, desconta 1 encomenda');
     await adminSql(dbUrl, "UPDATE subscriptions SET current_period_end='2020-01-01T00:00:00.000Z' WHERE id=$1", [p_s2.data.id]);
@@ -486,7 +490,7 @@ async function main() {
     await testCourierRegistration({api, adminToken, admin2Token, cli, login, ok, PNG});
     if (process.env.E2E_SCREENS !== '0') {
       console.log('Testes de ecrã (browser)');
-      await testarEcras({ ok, api, pc, admin2Token, PNG, apiOrigin: `http://127.0.0.1:${PORT}`, cli, winner, adminToken, bike, reviewVehicleId: retry.data.vehicle_id, orderId, ...ids });
+      await testarEcras({ ok, api, pc, other, adminSql, dbUrl, admin2Token, PNG, apiOrigin: `http://127.0.0.1:${PORT}`, cli, winner, adminToken, bike, reviewVehicleId: retry.data.vehicle_id, orderId, ...ids });
     }
   } catch (e) {
     failures++;

@@ -146,6 +146,7 @@ r.post('/customers/:id/status', async (c) => {
   if (c.req.param('id') === u.id) throw forbidden('Não pode alterar o estado da própria conta.');
   const before = await one<{ status: string }>(c.env.DB, 'SELECT status FROM users WHERE id = ?', c.req.param('id'));
   if (!before) throw notFound();
+  if (before.status === 'deleted') throw conflict('conta_eliminada', 'Uma conta eliminada não pode ser reactivada.');
   const stmts = [
     c.env.DB.prepare('UPDATE users SET status = ?, updated_at = ? WHERE id = ?').bind(b.status, nowIso(), c.req.param('id')),
     auditStmt(c.env.DB, who(u), `user.${b.status}`, 'user', c.req.param('id'), b.reason, before, { status: b.status }),

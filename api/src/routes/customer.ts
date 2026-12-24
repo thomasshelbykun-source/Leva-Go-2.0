@@ -964,22 +964,31 @@ r.post('/profile/password', async (c) => {
 });
 const await_pw = (x: unknown) => (typeof x === 'string' && x.length >= 8 && /[A-Za-z]/.test(x) && /\d/.test(x) ? null : 'Use 8 ou mais caracteres, com letras e números.');
 
-/** Eliminação de conta: exige palavra-passe; o pedido fica para processamento segundo a retenção legal. */
+// A confirmação também identifica a conta apresentada no ecrã. Um separador
+// antigo ou uma troca de sessão não pode apagar outra conta com a mesma senha.
 r.post('/account/delete', async (c) => {
   const u = requireRole(c, 'customer', 'courier');
-  const b = need<{ password: string; reason?: string }>(await c.req.json(), { password: v.str(1, 128), reason: v.optStr(300) });
-  const row = await one<{ password_hash: string }>(c.env.DB, 'SELECT password_hash FROM users WHERE id = ?', u.id);
+  const b = need<{ password: string; confirm_user_id: string }>(await c.req.json(), {
+    password: v.str(1, 128),
+    confirm_user_id: id => id === u.id ? null : 'Volte a abrir o perfil e confirme a conta a eliminar.',
+  });
+  const db = c.env.DB;
+  await rateLimit(db, 'delete:' + u.id, 5, 15);
+  const row = await one<{ password_hash: string }>(db, 'SELECT password_hash FROM users WHERE id = ?', u.id);
   if (!row || !(await verifyPassword(b.password, row.password_hash))) throw bad('senha', 'Palavra-passe incorrecta.');
-  const openWallet=await one(c.env.DB,`SELECT 1 WHERE wallet_available('cliente',?)<>0 OR wallet_available('estafeta',?)<>0
-    OR EXISTS (SELECT 1 FROM wallet_operations WHERE owner_id=? AND scope<>'admin' AND status IN ('pending','review'))`,u.id,u.id,u.id);
-  if (openWallet) throw conflict('carteira_activa','Regularize o saldo e os movimentos pendentes da carteira antes de eliminar a conta.');
-  const active = await one(c.env.DB, "SELECT 1 FROM orders WHERE (customer_id = ? OR assigned_courier_id = ?) AND status NOT IN ('ENTREGUE','CANCELADO','DEVOLVIDO')", u.id, u.id);
-  if (active) throw conflict('pedido_activo', 'Termine ou cancele as encomendas em curso antes de eliminar a conta.');
-  await c.env.DB.batch([
-    c.env.DB.prepare('INSERT INTO account_deletion_requests (id, user_id, reason) VALUES (?,?,?)').bind(uuid(), u.id, b.reason ?? null),
-    c.env.DB.prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(nowIso(), u.id),
-  ]);
-  return c.json({ ok: true, message: 'Pedido de eliminação registado. A sessão foi terminada.' });
+  const receipt = uuid();
+  const result = await one<{ status: string }>(db, 'SELECT erase_own_account(?,?,?,?) AS status',
+    u.id, u.sessionId, row.password_hash, receipt);
+  switch (result?.status) {
+    case 'done': return c.json({ ok: true, receipt, message: 'Conta eliminada. Todas as sessões foram terminadas.' });
+    case 'sessao_invalida': throw new ApiError(401, 'sessao_invalida', 'Inicie sessão novamente.');
+    case 'administrador': throw new ApiError(403, 'administrador', 'Contacte a equipa para transferir as funções de administração antes de eliminar a conta.');
+    case 'carteira_activa': throw conflict(result.status, 'Regularize o saldo, os ganhos e os movimentos pendentes da carteira antes de eliminar a conta.');
+    case 'pedido_activo': throw conflict(result.status, 'Termine ou cancele as encomendas em curso antes de eliminar a conta.');
+    case 'pagamento_pendente': throw conflict(result.status, 'Tem um pagamento ou reembolso em curso. Contacte o apoio para o regularizar.');
+    case 'credito_activo': throw conflict(result.status, 'Ainda tem viagens ou créditos disponíveis. Contacte o apoio para os regularizar sem perder o saldo.');
+    default: throw new Error('Resultado de eliminação desconhecido');
+  }
 });
 
 // ------------------------------------------------------------------ Apoio (cliente e estafeta)
