@@ -126,6 +126,63 @@ export async function testarEcras(ctx) {
   }
 
   try {
+    {
+      const { page, context } = await open('cliente','/cliente/perfil?app=android');
+      await page.getByRole('link',{name:'Eliminar conta'}).click();
+      ok(await page.getByRole('button',{name:'Eliminar definitivamente'}).isDisabled(),
+        'o perfil de cliente abre a confirmação sem eliminar');
+      await page.getByRole('button',{name:'Cancelar'}).click();
+      await page.getByRole('heading',{name:'Perfil e definições'}).waitFor();
+      await context.close();
+    }
+    // A página pública usa a autenticação normal e só elimina após confirmação explícita.
+    {
+      const {other, adminSql, dbUrl, PNG} = ctx;
+      const token = other.token;
+      const uid = other.user.id;
+      const apply = await api('POST','/courier/apply',{token,body:{
+        link_type:'independente',vehicle_kind:'bicicleta',ownership:'particular',capacity_kg:5,consent:true,
+      }});
+      ok(apply.status===201,'candidatura temporária para testar eliminação');
+      for (const path of ['/profile/photo','/courier/documents']) {
+        const form = new FormData();
+        form.append('file',new Blob([PNG],{type:'image/png'}),'foto.png');
+        form.append('kind','bi');
+        ok((await api('POST',path,{token,form})).status < 300,'ficheiro temporário carregado em '+path);
+      }
+      const context = await browser.newContext({ viewport: {width:360,height:740} });
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      await page.goto(SCREEN_ORIGIN+'/privacidade');
+      await page.getByRole('link',{name:'Eliminar conta'}).click();
+      await page.getByRole('heading',{name:'Eliminar a conta LevaGo'}).waitFor();
+      ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'página pública de eliminação cabe no telemóvel');
+      await page.getByRole('link',{name:'Sou estafeta'}).click();
+      await page.getByLabel('Número de telefone').fill('846000001');
+      await page.locator('input[type=password]').fill('segredo123');
+      await page.getByRole('button',{name:'Entrar',exact:true}).click();
+      const confirm = page.getByRole('button',{name:'Eliminar definitivamente'});
+      await confirm.waitFor();
+      ok(await confirm.isDisabled(),'login regressa à confirmação sem eliminar');
+      await page.getByRole('button',{name:'Cancelar'}).click();
+      await page.getByRole('link',{name:'Eliminar conta'}).click();
+      await page.getByLabel('Palavra-passe actual').fill('errada123');
+      await page.getByRole('checkbox').check();
+      await confirm.click();
+      await page.getByText('Palavra-passe incorrecta.').waitFor();
+      ok(await confirm.isDisabled(),'palavra-passe incorrecta mostra erro e limpa o campo');
+      await page.getByLabel('Palavra-passe actual').fill('segredo123');
+      await confirm.click();
+      await page.getByRole('heading',{name:'Conta eliminada'}).waitFor();
+      ok(!await page.evaluate(()=>localStorage.getItem('levago.estafeta.token')) &&
+        (await api('GET','/auth/me',{token})).status===401,'eliminação pelo estafeta fecha também a sessão de cliente');
+      const files = await adminSql(dbUrl,`SELECT 1 FROM file_blobs WHERE key='profiles/'||$1 OR starts_with(key,'couriers/'||$1||'/')
+        UNION ALL SELECT 1 FROM courier_applications WHERE user_id=$1
+        UNION ALL SELECT 1 FROM vehicles WHERE courier_id=$1
+        UNION ALL SELECT 1 FROM courier_documents WHERE courier_id=$1`,[uid]);
+      ok(files.rowCount===0,'documentos, foto, candidatura e veículo apagados');
+      await context.close();
+    }
     await testUploads({...ctx, open});
     for (const app of ['admin','cliente','estafeta']) {
       const {page,context,errors}=await open(app,'/'+app+'/carteira?app=android');

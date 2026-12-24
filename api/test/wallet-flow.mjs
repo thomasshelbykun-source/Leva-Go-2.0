@@ -176,7 +176,7 @@ export async function testarWallet({ ok, api, BASE, adminToken, admin2Token, cli
     'reembolso confirmado pela API deduz só o valor verificado, uma única vez'
   );
   ok(
-    (await api('POST', '/account/delete', { token: cli.token, body: { password } })).data.error === 'carteira_activa',
+    (await api('POST', '/account/delete', { token: cli.token, body: { password, confirm_user_id: cli.user.id } })).data.error === 'carteira_activa',
     'não perde fundos ao eliminar uma conta com saldo'
   );
   const personal = await get(cli.token, '?view=paysuite');

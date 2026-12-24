@@ -129,10 +129,16 @@ auth.post('/reset/start', async (c) => {
   await rateLimit(c.env.DB, `reset:${phone}`, 3, 60);
   const id = uuid();
   const code = randomDigits(6);
-  const user = await one<{ email: string | null }>(c.env.DB, "SELECT email FROM users WHERE phone = ? AND status <> 'deleted'", phone);
+  // A eliminação pode libertar o telefone para um novo registo. Criar o
+  // código e escolher o contacto na mesma operação, com a conta bloqueada.
+  const user = await one<{ email: string | null }>(c.env.DB,
+    `WITH owner AS (SELECT phone,email FROM users WHERE phone=? AND status<>'deleted' FOR KEY SHARE),
+      issued AS (INSERT INTO phone_verifications (id,phone,purpose,code_hash,expires_at)
+        SELECT ?,phone,'reset',?,? FROM owner RETURNING phone)
+     SELECT email FROM owner JOIN issued USING (phone)`,
+    phone, id, await sha256(`${id}:${code}`), addMinutes(new Date(), 10).toISOString());
   let devCode: string | undefined;
   if (user) {
-    await run(c.env.DB, "INSERT INTO phone_verifications (id, phone, purpose, code_hash, expires_at) VALUES (?,?,'reset',?,?)", id, phone, await sha256(`${id}:${code}`), addMinutes(new Date(), 10).toISOString());
     devCode = (user.email ? await sendEmailCode(c.env, user.email, code, 'reset') : await sendOtp(c.env, phone, code)).devCode;
   }
   return c.json({ verification_id: id, message: 'Se o número estiver registado, consulta o e-mail associado ou o SMS para esse número.', ...(devCode ? { dev_code: devCode } : {}) });
@@ -155,12 +161,16 @@ auth.post('/reset/finish', async (c) => {
     throw bad('codigo_errado', 'Código incorrecto.');
   }
   const now = nowIso();
-  await c.env.DB.batch([
-    c.env.DB.prepare('UPDATE phone_verifications SET used_at = ? WHERE id = ?').bind(now, ver.id),
-    c.env.DB.prepare('UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL, updated_at = ? WHERE phone = ?').bind(await hashPassword(body.password), now, ver.phone),
-    // Todas as sessões antigas deixam de valer.
-    c.env.DB.prepare('UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL AND user_id = (SELECT id FROM users WHERE phone = ?)').bind(now, ver.phone),
-  ]);
+  // Se a eliminação já invalidou o código, a palavra-passe da nova conta fica intacta.
+  const hash = await hashPassword(body.password);
+  const changed = await c.env.DB.guarded(
+    c.env.DB.prepare('UPDATE phone_verifications SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ? AND attempts < 5').bind(now, ver.id, now),
+    [
+      c.env.DB.prepare('UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL, updated_at = ? WHERE phone = ?').bind(hash, now, ver.phone),
+      c.env.DB.prepare('UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL AND user_id = (SELECT id FROM users WHERE phone = ?)').bind(now, ver.phone),
+    ],
+  );
+  if (!changed) throw bad('codigo_expirado', 'O código expirou ou é inválido. Peça um novo.');
   return c.json({ ok: true });
 });
 

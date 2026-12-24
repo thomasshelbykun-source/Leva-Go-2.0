@@ -145,9 +145,48 @@ export async function testarFuncoes(ctx) {
     ok(curta.status === 200 && days(curta) < 1.01, 'sem «Manter sessão iniciada» a sessão dura 1 dia');
     ok((await api('POST', '/auth/login', { body: { phone: '844000004', password: 'novasenha1', app: 'cliente', remember: 'sim' } })).status === 400, 'opção de sessão inválida é rejeitada');
   }
-  ok((await api('POST', '/account/delete', { token: pf.token, body: { password: 'segredo123' } })).status === 400, 'eliminar conta com palavra-passe errada é rejeitado');
-  ok((await api('POST', '/account/delete', { token: pf.token, body: { password: 'novasenha1', reason: 'Teste' } })).status === 200, 'pedido de eliminação de conta registado');
-  ok((await api('GET', '/home', { token: pf.token })).status === 401, 'sessão termina após o pedido de eliminação');
+  const close = (password, id = pf.user.id) => api('POST','/account/delete', {
+    token: pf.token, body: { password, confirm_user_id: id },
+  });
+  ok((await close('segredo123')).data.error === 'senha', 'senha errada não elimina a conta');
+  ok((await close('novasenha1', cli.user.id)).status === 400, 'confirmação de outra conta rejeitada');
+  ok((await api('POST','/account/delete',{ token: pf.token, body: { password: 'novasenha1' } })).status === 400,
+    'formulário antigo não efectua uma eliminação irreversível');
+  const secondary = await api('POST', '/auth/login', { body: { phone:'844000004', password:'novasenha1', app:'estafeta' } });
+  const reset = await api('POST','/auth/reset/start',{ body: { phone:'844000004' } });
+  const call = (path,body,idem) => api('POST',path,{ token:pf.token,body,idem });
+  await call('/addresses',{label:'Casa',description:'Morada privada',lat:-17.85,lon:36.905});
+  await call('/support',{subject:'Conta de teste', message:'Mensagem privada'});
+  const quote = await call('/quotes',{pickup:{bairro_id:'bairro-popular'},dropoff:{bairro_id:'bairro-liberdade'},weight_kg:1,service_type:'normal'});
+  const order = await call('/orders',{...orderBody,quote_id:quote.data.quote_id},'pedido-privacidade');
+  ok((await close('novasenha1')).data.error === 'pedido_activo', 'encomenda activa impede a eliminação');
+  await call('/orders/'+order.data.id+'/cancel',{reason:'Cancelamento de teste'});
+  const deleted = await close('novasenha1');
+  ok(deleted.status === 200 && !!deleted.data.receipt,'eliminação concluída com comprovativo');
+  ok((await api('GET','/home',{token:pf.token})).status === 401 &&
+     (await api('GET','/auth/me',{token:secondary.data.token})).status === 401,'ambas as sessões terminadas');
+  ok((await api('POST','/auth/login',{body:{phone:'844000004',password:'novasenha1',app:'cliente'}})).status===401,
+     'credenciais antigas inutilizadas');
+  const {rows:[record]}=await adminSql(dbUrl,`SELECT status='deleted' AND email IS NULL AND phone<>'+258844000004'
+     AND password_hash='' AND name='Conta eliminada'
+     AND NOT EXISTS(SELECT 1 FROM customer_addresses WHERE user_id=$1)
+     AND NOT EXISTS(SELECT 1 FROM sessions WHERE user_id=$1)
+     AND NOT EXISTS(SELECT 1 FROM support_tickets WHERE opened_by=$1)
+     AND NOT EXISTS(SELECT 1 FROM phone_verifications WHERE id=$2)
+     AND EXISTS(SELECT 1 FROM orders o JOIN quotes q ON o.quote_id=q.id WHERE o.customer_id=$1
+                AND o.recipient_phone='' AND q.route_provider='eliminado' AND o.status='CANCELADO')
+     AND EXISTS(SELECT 1 FROM account_deletion_requests WHERE user_id=$1 AND status='done' AND id=$3)
+     AS cleared FROM users WHERE id=$1`,[pf.user.id,reset.data.verification_id,deleted.data.receipt]);
+  ok(record?.cleared,'contactos, moradas, códigos e mensagens eliminados sem apagar a referência da encomenda');
+  ok((await api('POST','/admin/customers/'+pf.user.id+'/status',{token:adminToken,body:{status:'active',reason:R}})).status===409,
+     'uma conta eliminada não pode ser reactivada');
+  const fresh = await register('Nova conta','844000004');
+  ok(fresh.user.id!==pf.user.id && (await api('GET','/orders',{token:fresh.token})).data.items.length===0,
+     'novo registo com o mesmo telefone e email não herda o histórico');
+
+  ok(!!reset.data.dev_code && (await api('POST','/auth/reset/finish',{body:{
+    verification_id:reset.data.verification_id,code:reset.data.dev_code,password:'tentativa123',
+  }})).status===400, 'código de recuperação anterior não altera a nova conta');
 
   console.log('Apoio (cliente) e tickets (Admin)');
   ok((await api('POST', '/support', { token: cli.token, body: { subject: 'a', message: 'Olá' } })).status === 400, 'assunto curto é rejeitado');

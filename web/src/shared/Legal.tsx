@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+
 export const legalVersion = '2026-12-07';
 export type LegalKind = 'termos' | 'privacidade';
 
@@ -24,7 +26,7 @@ export function Legal({ kind, onBack = () => history.back() }: { kind: LegalKind
         <p>A equipa operacional e o estafeta atribuído usam os dados necessários para executar a entrega. O cliente pode acompanhar a localização do estafeta durante a entrega activa. A PaySuite recebe os dados necessários para processar o pagamento. A LevaGo guarda o valor, a referência e o estado da operação. Introduz as credenciais da carteira apenas no canal indicado pelo prestador.</p>
         <p>Os prestadores de alojamento, base de dados e comunicações dão suporte ao funcionamento da plataforma e ao envio de códigos. O acesso administrativo é reservado à equipa autorizada.</p>
         <h2>Consulta, correcção e eliminação</h2>
-        <p>Podes consultar e corrigir os dados de contacto em Perfil, pedir a eliminação da conta e contactar a equipa em Apoio. Os registos necessários para tratar entregas, pagamentos, reclamações e obrigações legais podem continuar conservados após o encerramento da conta.</p>
+        <p>Podes consultar e corrigir os dados de contacto em Perfil, escolher <Link to="/eliminar-conta">Eliminar conta</Link> na aplicação ou no site e contactar a equipa em Apoio. A eliminação abrange a conta de cliente e de estafeta e retira os dados pessoais do perfil, as moradas e os documentos de candidatura. Os registos necessários para tratar entregas, pagamentos, reclamações e obrigações legais podem continuar conservados após o encerramento da conta.</p>
       </>}
       <h2>Apoio LevaGo em Quelimane</h2>
       <p>Para questões sobre entregas, pagamentos ou os teus dados, liga para <a href="tel:+258842770696">+258 84 277 0696</a> ou <a href="https://wa.me/258842770696">fala connosco pelo WhatsApp</a>.</p>

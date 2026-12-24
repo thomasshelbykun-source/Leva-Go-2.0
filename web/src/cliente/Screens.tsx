@@ -9,7 +9,7 @@ import { useConfig } from '../shared/config';
 import { dateTime, mt, SERVICE, WEEKDAYS } from '../shared/format';
 import { useSession } from '../shared/session';
 import {
-  Button, ButtonLink, Card, Confirm, Empty, ErrorBox, Field, KV, Loaded, Notice, Page, StatusBadge, Tabs, useAction, useLoad,
+  Button, ButtonLink, Card, Empty, ErrorBox, Field, KV, Loaded, Notice, Page, StatusBadge, Tabs, useAction, useLoad,
 } from '../shared/ui';
 
 // ------------------------------------------------------------------ Início
@@ -371,8 +371,6 @@ export function Profile({ base }: { base: string }) {
   const [pw, setPw] = useState({ current: '', next: '' });
   const pwA = useAction();
   const [pwOk, setPwOk] = useState(false);
-  const [del, setDel] = useState(false);
-  const [delPw, setDelPw] = useState('');
   const addresses = useLoad(() => (s.app === 'cliente' ? s.api.get<any[]>('/addresses') : Promise.resolve([])), []);
   const [addr, setAddr] = useState<{ label: string } | null>(null);
 
@@ -477,28 +475,7 @@ export function Profile({ base }: { base: string }) {
         <Button kind="secondary" onClick={async () => { await s.signOut(); nav(base); }}>
           Sair
         </Button>
-        <Button kind="ghost" onClick={() => setDel(true)}>
-          Eliminar conta
-        </Button>
-        {del && (
-          <Confirm
-            title="Eliminar conta?"
-            text="O pedido fica registado e os dados são apagados segundo os prazos legais de retenção. Encomendas em curso têm de terminar antes."
-            danger
-            confirmLabel="Eliminar conta"
-            onClose={() => setDel(false)}
-            onConfirm={async () => {
-              await s.api.post('/account/delete', { password: delPw });
-              await s.signOut();
-              nav(base);
-              return true;
-            }}
-          >
-            <Field label="Confirme com a palavra-passe">
-              <input type="password" value={delPw} onChange={(e) => setDelPw(e.target.value)} />
-            </Field>
-          </Confirm>
-        )}
+        <ButtonLink kind="ghost" to={`${base}/eliminar-conta`}>Eliminar conta</ButtonLink>
       </div>
     </Page>
   );
