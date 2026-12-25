@@ -1,0 +1,88 @@
+name: LevaGo 2.0 · Google Play
+on:
+  pull_request:
+    paths:
+      - .github/workflows/play-bundle.yml
+      - 'scripts/google-play/**'
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: Código inédito, superior a todas as versões distribuídas da edição nova
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Pull requests only exercise the build. Only a manual run can export a file.
+      CODE: ${{ inputs.version_code || '45' }}
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Confirmar a versão e os ficheiros de referência
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$CODE" =~ ^[1-9][0-9]{0,9}$ ]] && (( CODE > 39 && CODE <= 2100000000 )) || exit 1
+          cd "$RUNNER_TEMP"
+          gh release download apk-nova-39 -R "$GITHUB_REPOSITORY" -p LevaGo-2.0.39.apk -O previous.apk
+          echo 'e1273e6ac0e57ba16a97dd4cb7de80dfeeaa8b056c1ea13e85faf61138c28039  previous.apk' | sha256sum -c -
+          curl -fsSL --retry 3 -o bundletool.jar https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  bundletool.jar' | sha256sum -c -
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+      - name: Verificar a assinatura anterior e preparar a edição nova
+        run: |
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          "$sdk/apksigner" verify --print-certs "$RUNNER_TEMP/previous.apk" > "$RUNNER_TEMP/cert.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $(cat tool/nova_cert.sha256)" "$RUNNER_TEMP/cert.txt"
+          "$sdk/aapt" dump badging "$RUNNER_TEMP/previous.apk" > "$RUNNER_TEMP/previous.txt"
+          grep -F "package: name='mz.levago.levago.nova' versionCode='39'" "$RUNNER_TEMP/previous.txt"
+          flutter create --org mz.levago --project-name levago --platforms android .
+          python3 tool/patch_android.py
+          python3 tool/prepare_apk.py nova
+          flutter pub get
+          dart run flutter_launcher_icons
+          dart run flutter_native_splash:create
+      - name: Testar e compilar sem chave de produção
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+          flutter build appbundle --release --no-pub --build-number="$CODE" --build-name="2.0.$CODE"
+      - name: Validar o formato, identidade e permissões
+        run: |
+          aab="LevaGo-2.0.$CODE-unsigned.aab"
+          cp build/app/outputs/bundle/release/app-release.aab "$aab"
+          java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle="$aab"
+          java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle="$aab" --module=base > "$RUNNER_TEMP/play-manifest.xml"
+          python3 -B ../scripts/google-play/test_check_bundle.py
+          python3 ../scripts/google-play/check_bundle.py "$aab" "$RUNNER_TEMP/play-manifest.xml" "$CODE"
+          sha256sum "$aab" > "$aab.sha256"
+          cat "$aab.sha256"
+          echo "LevaGo 2.0.$CODE · mz.levago.levago.nova · sem assinatura · $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Guardar candidato apenas a pedido em main
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LevaGo-Play-unsigned-${{ env.CODE }}
+          path: |
+            mobile/LevaGo-2.0.*-unsigned.aab
+            mobile/LevaGo-2.0.*-unsigned.aab.sha256
+            mobile/pubspec.lock
+          if-no-files-found: error
+          retention-days: 3
