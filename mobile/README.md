@@ -9,14 +9,14 @@ Em **Actions → APK Android → Run workflow**, escolhe o ramo `main`. A opçã
 | Versão | Identificador Android | Instalação |
 | --- | --- | --- |
 | LevaGo | `mz.levago.levago` | Actualiza a aplicação oficial com a mesma assinatura. |
-| LevaGo 2.0 | `mz.levago.levago.nova` | Instala em separado. As actualizações desta edição usam a mesma chave permanente. |
+| LevaGo | `mz.levago.levago.nova` | Mantém o identificador da edição antes apresentada como «LevaGo 2.0». A versão continua visível nos detalhes da app. |
 | LevaGo Teste | `mz.levago.levago.teste` | Instala em separado, com sessão própria e chave temporária por compilação. |
 
 No fluxo original, se faltar o Secret `ANDROID_KEYSTORE_BASE64`, o GitHub gera automaticamente **LevaGo Teste** e mantém os endereços oficiais. A chave de teste é descartada depois da assinatura. Para mudar entre testes com chaves distintas, poderá ser necessário remover apenas a aplicação **LevaGo Teste**, perdendo a sessão e os rascunhos locais dessa versão. Preserva a instalação da LevaGo oficial.
 
 O ficheiro fica em **Artifacts** no final da execução. O emulador Android 15 instala a versão 2.0.29, confirma a actualização ou a instalação separada e abre a nova aplicação. A publicação oficial continua sujeita às verificações do site, incluindo o tarifário activo.
 
-## Assinar a edição separada LevaGo 2.0
+## Assinar a edição separada da LevaGo
 
 Usa **Actions → APK Android → Run workflow** com **preparar_nova** marcado e **validar_apenas** desmarcado. O emulador testa a instalação ao lado da 2.0.29 com uma assinatura temporária. A compilação disponibiliza o ficheiro `aligned.apk` sem assinatura em **Artifacts** durante sete dias. Não distribuas esse ficheiro.
 
