@@ -11,12 +11,13 @@ if source.count(debug) != 1:
     raise SystemExit('O modelo de assinatura do Flutter mudou.')
 replacement = 'signingConfig = null'
 if sys.argv[1] in ('teste', 'nova'):
-    suffix, title = ('teste', 'LevaGo Teste') if sys.argv[1] == 'teste' else ('nova', 'LevaGo 2.0')
+    suffix = sys.argv[1]
     replacement += f'\n            applicationIdSuffix = ".{suffix}"'
     manifest = Path('android/app/src/main/AndroidManifest.xml')
     xml = manifest.read_text()
     label = 'android:label="LevaGo"'
     if xml.count(label) != 1:
         raise SystemExit('O nome da aplicação não foi encontrado.')
-    manifest.write_text(xml.replace(label, f'android:label="{title}"'))
+    if suffix == 'teste':
+        manifest.write_text(xml.replace(label, 'android:label="LevaGo Teste"'))
 gradle.write_text(source.replace(debug, replacement))
