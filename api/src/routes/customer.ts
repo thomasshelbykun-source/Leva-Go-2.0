@@ -3,7 +3,7 @@ import { refreshPaySuite } from './payments.js';
 import { createCheckout } from '../lib/paysuite.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
-import { bairroRoute, manualInstructions, manualMethods, PAY_DEFAULTS, reversePlace, roadRoute, searchPlaces, startCharge } from '../lib/adapters.js';
+import { bairroRoute, manualInstructions, manualMethods, paymentSettings, reversePlace, roadRoute, searchPlaces, startCharge } from '../lib/adapters.js';
 import { checkPhotoKeys, custodySettings, customerCustody, evidenceStmts, INCIDENT_CATEGORIES, INCIDENT_STATUS_LABELS, incidentStmt, newPickupCode, riskStmt } from '../lib/custody.js';
 import {
   addMinutes, all, ApiError, bad, conflict, files, readUpload, getSetting, need, normalizePhone, notFound, nowIso, one, parseJson, run, uuid, v,
@@ -349,7 +349,7 @@ r.post('/orders', async (c) => {
   }
 
   const [pay, sub] = await Promise.all([
-    getSetting(c.env.DB, 'payments', PAY_DEFAULTS), activeSubscription(c.env.DB, u.id),
+    paymentSettings(c.env), activeSubscription(c.env.DB, u.id),
   ]);
   let status: OrderStatus;
   let paymentStatus: string;
@@ -381,7 +381,7 @@ r.post('/orders', async (c) => {
     status = 'PENDENTE_ATRIBUICAO';
     paymentStatus = 'collect_on_delivery';
   } else {
-    const enabled = { ...manualMethods(pay), paysuite: await paysuiteReady(c.env), sandbox: pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production', subscricao: false } as Record<string, boolean>;
+    const enabled = { ...manualMethods(pay), paysuite: await paysuiteReady(c.env), sandbox: pay.sandbox_enabled, subscricao: false } as Record<string, boolean>;
     if (!enabled[b.payment_method]) throw bad('metodo_indisponivel', 'Este método de pagamento ainda não está disponível.');
     status = 'AGUARDA_PAGAMENTO';
     paymentStatus = 'pending';
@@ -698,12 +698,15 @@ r.post('/payments/intents', async (c) => {
   if (!!b.order_id === !!b.subscription_id) throw bad('pagamento', 'Escolhe uma encomenda ou uma subscrição.');
   let amount = 0;
   let reference = '';
-  const pay = await getSetting(c.env.DB, 'payments', PAY_DEFAULTS);
+  const pay = await paymentSettings(c.env);
+  if (b.provider === 'sandbox' && !pay.sandbox_enabled) throw bad('metodo_indisponivel', 'O Sandbox está desligado.');
   if (b.provider !== 'paysuite' && b.provider !== 'sandbox' && !manualMethods(pay)[b.provider]) throw bad('metodo_indisponivel', 'Este método de pagamento não está disponível.');
   if (b.order_id) {
     const o = await one<OrderRow>(c.env.DB, "SELECT * FROM orders WHERE id = ? AND customer_id = ?", b.order_id, u.id);
     if (!o) throw notFound();
     if (o.status !== 'AGUARDA_PAGAMENTO' || o.price_cents <= 0 || o.payment_method === 'subscricao') throw conflict('pagamento_desnecessario', 'Este pedido já não aguarda pagamento.');
+    if ((o.payment_method === 'sandbox') !== (b.provider === 'sandbox'))
+      throw conflict('ambiente_pagamento', 'Não é possível misturar uma simulação com um pagamento real.');
     // Evita dupla cobrança: só uma tentativa pendente ou paga por pedido.
     const open = await one(c.env.DB, "SELECT id FROM payment_intents WHERE order_id = ? AND status IN ('pending','succeeded')", o.id);
     if (open) throw conflict('pagamento_em_curso', 'Já existe um pagamento em curso para este pedido. Aguarde a confirmação.');
@@ -757,7 +760,7 @@ r.get('/payments/intents/:id', async (c) => {
       pi = await readIntent() ?? pi;
     }
   }
-  const pay = await getSetting(c.env.DB, 'payments', PAY_DEFAULTS);
+  const pay = await paymentSettings(c.env);
   return c.json({ ...pi, manual: pi.provider === 'sandbox' || pi.provider === 'paysuite' ? null : manualInstructions(pay, pi.provider, pi.amount_cents, pi.order_code ?? pi.provider_ref) });
 });
 
@@ -834,9 +837,9 @@ r.post('/subscriptions', async (c) => {
   if (!plan) throw notFound('Plano não disponível.');
   const current = await activeSubscription(c.env.DB, u.id);
   if (current && current.remaining > 0) throw conflict('ja_subscrito', `Ainda tens ${current.remaining} encomendas no plano ${current.plan_name}.`);
-  const pay = await getSetting(c.env.DB, 'payments', PAY_DEFAULTS);
+  const pay = await paymentSettings(c.env);
   const manual = manualMethods(pay);
-  if (!(await paysuiteReady(c.env)) && !manual.mpesa && !manual.emola && !(pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production')) {
+  if (!(await paysuiteReady(c.env)) && !manual.mpesa && !manual.emola && !pay.sandbox_enabled) {
     throw conflict('metodo_indisponivel', 'O pagamento de pacotes está temporariamente indisponível.');
   }
   const id = uuid();

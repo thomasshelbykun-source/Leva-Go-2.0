@@ -1,9 +1,10 @@
+import { paymentSettings } from '../lib/adapters.js';
 import { checkRefund, checkOperation, type Operation } from '../lib/wallet.js';
 import { paySuiteConfig } from '../lib/paysuite-config.js';
 import { createCheckout, locateCheckout, paymentReference, verifiedEvent, type Checkout } from '../lib/paysuite.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
-import { all, ApiError, bad, conflict, forbidden, isProd, need, notFound, nowIso, one, parseJson, run, uuid, v, type Env, type Vars } from '../lib/core.js';
+import { all, ApiError, bad, conflict, forbidden, need, notFound, nowIso, one, parseJson, run, uuid, v, type Env, type Vars } from '../lib/core.js';
 import { hmacSha256, timingSafeEqual } from '../lib/crypto.js';
 import { notifyStmt, rateLimit, requireRole } from '../lib/services.js';
 
@@ -21,11 +22,12 @@ export interface ProviderEvent {
  * Aplica um evento do provedor. Idempotente: o mesmo event_id só tem efeito uma vez,
  * e eventos fora de ordem (falha depois de sucesso) não desfazem um pagamento confirmado.
  */
-export async function applyPaymentEvent(db: Db, ev: ProviderEvent, raw: string) {
-  const pi = await one<{ id: string; status: string; amount_cents: number; order_id: string | null; subscription_id: string | null; customer_id: string }>(
+export async function applyPaymentEvent(db: Db, source: 'sandbox' | 'paysuite' | 'mpesa' | 'emola', ev: ProviderEvent, raw: string) {
+  const pi = await one<{ id: string; provider: string; status: string; amount_cents: number; order_id: string | null; subscription_id: string | null; customer_id: string }>(
     db, 'SELECT * FROM payment_intents WHERE id = ?', ev.intent_id,
   );
   if (!pi) throw notFound('Tentativa de pagamento desconhecida.');
+  if (pi.provider !== source) throw bad('provedor_divergente', 'A confirmação pertence a outro meio de pagamento.');
   if (ev.amount_cents !== pi.amount_cents) throw bad('valor_divergente', 'O valor do evento não coincide com a cobrança.');
 
   if (pi.status !== 'pending') {
@@ -92,10 +94,10 @@ export async function reconcileCheckout(env: Env, intent: PendingCheckout) {
   if (!intent.provider_ref) {
     const located = await locateCheckout(env, intent.id);
     if (!located.found || !located.event) return {status:'pending'};
-    return applyPaymentEvent(env.DB, located.event, JSON.stringify(located.event));
+    return applyPaymentEvent(env.DB, 'paysuite', located.event, JSON.stringify(located.event));
   }
   const event = await verifiedEvent(env, intent.provider_ref, paymentReference(intent.id), true);
-  return event ? applyPaymentEvent(env.DB, event, JSON.stringify(event)) : {status: 'pending'};
+  return event ? applyPaymentEvent(env.DB, 'paysuite', event, JSON.stringify(event)) : {status: 'pending'};
 }
 
 // updated_at marca a última consulta enquanto a tentativa está pendente. A reserva
@@ -166,10 +168,10 @@ r.post('/webhook/:provider', async (c) => {
     const data = need<{id:string; reference:string}>(message.data ?? {}, {id:v.str(1,100),reference:v.str(1,50)});
     const verified = await verifiedEvent(c.env,data.id,data.reference);
     if (!verified) throw new ApiError(503, 'pagamento_pendente', 'Aguarda a confirmação.');
-    return c.json(await applyPaymentEvent(c.env.DB,verified,JSON.stringify(verified)));
+    return c.json(await applyPaymentEvent(c.env.DB,'paysuite',verified,JSON.stringify(verified)));
   }
   if (!['sandbox', 'mpesa', 'emola'].includes(provider)) throw notFound();
-  if (provider === 'sandbox' && isProd(c.env)) throw notFound();
+  if (provider === 'sandbox' && !(await paymentSettings(c.env)).sandbox_enabled) throw notFound();
   const raw = await c.req.text();
   const secret = c.env.PAYMENTS_WEBHOOK_SECRET;
   if (!secret) throw new ApiError(503, 'webhook_desligado', 'Webhook sem segredo configurado.');
@@ -180,7 +182,7 @@ r.post('/webhook/:provider', async (c) => {
   const ev = need<ProviderEvent>(JSON.parse(raw), {
     event_id: v.str(4, 100), intent_id: v.str(10, 64), status: v.oneOf('succeeded', 'failed'), amount_cents: v.int(1, 1e9), reason: v.optStr(300),
   });
-  return c.json(await applyPaymentEvent(c.env.DB, ev, raw));
+  return c.json(await applyPaymentEvent(c.env.DB, 'sandbox', ev, raw));
 });
 
 /** Permite confirmar um checkout conhecido quando a notificação do prestador se atrasa. */
@@ -210,7 +212,7 @@ r.post('/intents/:id/resume', async (c) => {
   }
   const located = await locateCheckout(c.env, intent.id);
   if (located.found) {
-    if (located.event) await applyPaymentEvent(db, located.event, JSON.stringify(located.event));
+    if (located.event) await applyPaymentEvent(db, 'paysuite', located.event, JSON.stringify(located.event));
     return c.json({message:'Pagamento localizado na PaySuite.'});
   }
   if (located.more) return c.json({message:'A procura continua. Podes voltar a consultar esta referência.'});
@@ -235,14 +237,14 @@ r.post('/intents/:id/resume', async (c) => {
  * Passa pelo mesmo código do webhook, para testar o fluxo completo em staging.
  */
 r.post('/intents/:id/simulate', async (c) => {
-  if (isProd(c.env)) throw notFound();
+  if (!(await paymentSettings(c.env)).sandbox_enabled) throw notFound();
   const u = requireRole(c, 'customer');
   const b = need<{ outcome: 'succeeded' | 'failed' }>(await c.req.json(), { outcome: v.oneOf('succeeded', 'failed') });
   const pi = await one<{ id: string; amount_cents: number; provider: string }>(c.env.DB, 'SELECT * FROM payment_intents WHERE id = ? AND customer_id = ?', c.req.param('id'), u.id);
   if (!pi) throw notFound();
   if (pi.provider !== 'sandbox') throw bad('simulacao', 'Só pagamentos de teste podem ser simulados.');
   const ev: ProviderEvent = { event_id: `sim-${pi.id}`, intent_id: pi.id, status: b.outcome, amount_cents: pi.amount_cents, reason: b.outcome === 'failed' ? 'Recusado na simulação' : undefined };
-  return c.json(await applyPaymentEvent(c.env.DB, ev, JSON.stringify(ev)));
+  return c.json(await applyPaymentEvent(c.env.DB, 'sandbox', ev, JSON.stringify(ev)));
 });
 
 export default r;

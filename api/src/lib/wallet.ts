@@ -79,8 +79,8 @@ function validate(op: Operation, data: RecordPS, id?: string) {
 
 export const walletSource = (token: string) => sha256('LevaGo/PaySuite/statement/v1/' + token);
 
-async function list(token: string, resource: Resource, page: number) {
-  const res = await paySuiteRequest(token, '?page=' + page + '&limit=100', undefined, resource);
+async function list(env: Env, token: string, resource: Resource, page: number) {
+  const res = await paySuiteRequest(env, token, '?page=' + page + '&limit=100', undefined, resource);
   const payload = res.ok
     ? ((await res.json().catch(() => null)) as {
         status?: string;
@@ -137,7 +137,7 @@ export async function checkRefund(env: Env, id: unknown, payment: unknown) {
   if (!validId(id) || !validId(payment)) throw mismatch();
   const { token } = await paySuiteConfig(env);
   if (!token) throw unavailable();
-  const response = await paySuiteRequest(token, '/' + id, undefined, 'refunds');
+  const response = await paySuiteRequest(env, token, '/' + id, undefined, 'refunds');
   const payload = response.ok
     ? ((await response.json().catch(() => null)) as { status: string; data: RecordPS } | null)
     : null;
@@ -159,7 +159,7 @@ export async function syncStatement(env: Env, token: string, requested: readonly
           resource
         );
         const page = cursor?.next_page ?? 1;
-        const { records, more } = await list(token, resource, page);
+        const { records, more } = await list(env, token, resource, page);
         await env.DB.batch([
           statementRows(env, source, resource, records),
           env.DB.prepare(
@@ -214,7 +214,7 @@ export async function checkOperation(env: Env, op: Operation, hint?: string) {
   const resource = op.kind === 'deposit' ? 'payments' : 'payouts';
   let id = op.provider_id || hint;
   if (!id) {
-    const { records, more } = await list(token, resource, op.lookup_page);
+    const { records, more } = await list(env, token, resource, op.lookup_page);
     const found = records.find((item) => item?.reference === op.reference);
     if (!found) {
       await run(
@@ -230,7 +230,7 @@ export async function checkOperation(env: Env, op: Operation, hint?: string) {
     id = found.id;
   }
   if (!validId(id) || (hint && hint !== id)) throw mismatch();
-  const res = await paySuiteRequest(token, '/' + id, undefined, resource);
+  const res = await paySuiteRequest(env, token, '/' + id, undefined, resource);
   const payload = res.ok ? ((await res.json().catch(() => null)) as { status: string; data: RecordPS } | null) : null;
   if (payload?.status !== 'success') throw unavailable();
   const item = payload.data;
@@ -262,6 +262,7 @@ export async function dispatch(env: Env, op: Operation, token: string) {
   const deposit = op.kind === 'deposit';
   try {
     const response = await paySuiteRequest(
+      env,
       token,
       '',
       {

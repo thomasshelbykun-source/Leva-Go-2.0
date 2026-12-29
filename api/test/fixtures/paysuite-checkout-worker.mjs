@@ -23,7 +23,7 @@ export default {
         };
       },
     };
-    const link = await createCheckout({ DB: db }, intent, 'token-de-teste');
+    const link = await createCheckout({ DB: db, ENVIRONMENT: 'production' }, intent, 'token-de-teste');
     return Response.json({ link, saved });
   },
 };
