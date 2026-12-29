@@ -44,3 +44,24 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
 }
 """)
+
+# Room abre a base do WorkManager por reflexão. No modo completo do R8,
+# conservar só o nome da classe não protege o construtor sem argumentos.
+rules = gradle.with_name('levago-alerts.pro')
+rules.write_text("""-keep class androidx.work.impl.WorkDatabase { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class mz.levago.levago.AlertWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+""")
+if rules.name not in gradle.read_text():
+    with gradle.open('a') as f:
+        f.write("""
+android {
+    buildTypes {
+        getByName("release") {
+            proguardFiles("levago-alerts.pro")
+        }
+    }
+}
+""")
