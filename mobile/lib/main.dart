@@ -1,6 +1,7 @@
 // LevaGo para Android: abre o site oficial (Cliente, Estafeta e Admin) num ecrã próprio,
 // com as cores da marca, envio de documentos e ecrã sem rede. A app não mostra mapas.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -63,6 +64,30 @@ class SiteScreen extends StatefulWidget {
 
 class _SiteScreenState extends State<SiteScreen> {
   late final WebViewController _web;
+  static const _alerts = MethodChannel('levago/pedidos');
+
+  Future<void> _handleAlerts(JavaScriptMessage message) async {
+    final url = Uri.tryParse(await _web.currentUrl() ?? '');
+    if (url == null || url.scheme != 'https' || url.origin != 'https://levago.pages.dev') return;
+    try {
+      final data = jsonDecode(message.message) as Map<String, dynamic>;
+      if (data['action'] == 'configure') {
+        await _alerts.invokeMethod<void>('configure', {'app': data['app'], 'key': data['key']});
+      } else if (data['action'] == 'sync') {
+        await _alerts.invokeMethod<void>('sync');
+      } else if (data['action'] == 'permission') {
+        final status = data['ask'] == true
+            ? await Permission.notification.request()
+            : await Permission.notification.status;
+        final token = status.isGranted ? await _alerts.invokeMethod<String>('token') : null;
+        final detail = jsonEncode({'allowed': status.isGranted, 'token': token, 'app': data['app']});
+        await _web.runJavaScript("if (location.origin === 'https://levago.pages.dev') { window.dispatchEvent(new CustomEvent('levago:permission', {detail: $detail})); }");
+      }
+    } on Exception {
+      // Os avisos dentro do painel continuam disponíveis sem permissões do sistema.
+    }
+  }
+
   bool _loading = true;
   bool _offline = false;
   int _progress = 0;
@@ -79,6 +104,7 @@ class _SiteScreenState extends State<SiteScreen> {
   @override
   void dispose() {
     _watchdog?.cancel();
+    _alerts.setMethodCallHandler(null);
     super.dispose();
   }
 
@@ -114,7 +140,7 @@ class _SiteScreenState extends State<SiteScreen> {
         onNavigationRequest: (req) {
           final uri = Uri.tryParse(req.url);
           if (uri == null) return NavigationDecision.prevent;
-          final inside = (uri.scheme == 'https' || uri.scheme == 'http') && LevaGoApp.ownHosts.contains(uri.host);
+          final inside = uri.scheme == 'https' && uri.port == 443 && LevaGoApp.ownHosts.contains(uri.host);
           if (inside) return NavigationDecision.navigate;
           // Telefone, WhatsApp, mapas e outros sites abrem fora da app.
           launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -144,7 +170,15 @@ class _SiteScreenState extends State<SiteScreen> {
     // Limpa ficheiros antigos guardados pela WebView: cada abertura usa a versão publicada do site.
     await _web.clearCache();
     _armWatchdog();
-    await _web.loadRequest(Uri.parse(LevaGoApp.siteUrl));
+    await _web.addJavaScriptChannel('LevaGoAlerts', onMessageReceived: _handleAlerts);
+    _alerts.setMethodCallHandler((call) async {
+      if (call.method == 'open') {
+        await _web.loadRequest(Uri.https('levago.pages.dev', call.arguments as String, {'app': 'android'}));
+      }
+    });
+    final initial = await _alerts.invokeMethod<String>('initial');
+    await _web.loadRequest(initial == null ? Uri.parse(LevaGoApp.siteUrl)
+        : Uri.https('levago.pages.dev', initial, {'app': 'android'}));
   }
 
   /// Documentos do estafeta e fotos: o site pede um ficheiro, a app abre o seletor do telemóvel.

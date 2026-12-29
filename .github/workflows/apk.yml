@@ -136,6 +136,7 @@ jobs:
         env:
           MODE: ${{ steps.mode.outputs.kind }}
           PACKAGE: ${{ steps.mode.outputs.package }}
+          GOOGLE_SERVICES_JSON: ${{ vars.GOOGLE_SERVICES_JSON }}
         run: |
           set -euo pipefail
           python3 tool/prepare_apk.py "$MODE"

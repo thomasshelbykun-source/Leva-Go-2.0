@@ -6,6 +6,7 @@ manifest = Path('android/app/src/main/AndroidManifest.xml')
 xml = manifest.read_text(encoding='utf-8')
 perms = [
     'android.permission.INTERNET',
+    'android.permission.POST_NOTIFICATIONS',
     'android.permission.ACCESS_NETWORK_STATE',
     'android.permission.ACCESS_FINE_LOCATION',
     'android.permission.ACCESS_COARSE_LOCATION',
@@ -16,6 +17,11 @@ xml = re.sub(r'android:label="[^"]*"', 'android:label="LevaGo"', xml, count=1)
 # Abrir telefone e WhatsApp a partir da app (Android 11+ exige declarar).
 if '<queries>' in xml and 'android.intent.action.DIAL' not in xml:
     xml = xml.replace('<queries>', '<queries>\n        <intent><action android:name="android.intent.action.DIAL"/></intent>\n        <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>', 1)
+if 'AlertMessaging' not in xml:
+    xml = xml.replace('</application>', """    <service android:name="mz.levago.levago.AlertMessaging" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>
+        </service>
+    </application>""")
 manifest.write_text(xml, encoding='utf-8')
 print(xml)
 
@@ -24,3 +30,17 @@ activity = Path('android/app/src/main/kotlin/mz/levago/levago/MainActivity.kt')
 if not activity.is_file():
     raise SystemExit(f'Actividade Android em falta: {activity}')
 activity.write_text(Path('tool/MainActivity.kt').read_text(encoding='utf-8'), encoding='utf-8')
+
+activity.with_name('OrderAlerts.kt').write_bytes(Path('tool/OrderAlerts.kt').read_bytes())
+icon = Path('android/app/src/main/res/drawable/ic_pedido.xml')
+icon.parent.mkdir(parents=True, exist_ok=True)
+icon.write_bytes(Path('tool/ic_pedido.xml').read_bytes())
+gradle = Path('android/app/build.gradle.kts')
+if 'firebase-messaging' not in gradle.read_text():
+    with gradle.open('a') as f:
+        f.write("""
+dependencies {
+    implementation("com.google.firebase:firebase-messaging:24.1.2")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
+}
+""")
