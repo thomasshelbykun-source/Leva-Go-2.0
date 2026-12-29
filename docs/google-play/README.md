@@ -12,11 +12,11 @@ A referência é a [versão 2.0.39](https://github.com/thomasshelbykun-source/Le
 | Localização | Aproximada e precisa durante a utilização |
 | Alinhamento do APK 2.0.39 | ZIP compatível com 16 KB. As bibliotecas de 64 bits têm segmentos alinhados a 64 KB. Repetir a verificação nos APKs gerados pela Play. |
 
-A edição original 2.0.29 usa outro identificador. Pode coexistir com a 2.0.39, mas os dados locais e as sessões ficam separados.
+A edição antiga 2.0.29 usa outro identificador. Pode coexistir com a 2.0.39, mas os dados locais e as sessões ficam separados.
 
 ## Preparar o pacote
 
-1. Rever o [fluxo da Play](../../.github/workflows/play-bundle.yml) e executar `python3 -B scripts/google-play/test_check_bundle.py`. O ensaio de pull request usa o número 45 apenas para validar a compilação. A versão de lançamento ainda está por escolher.
+1. Configurar o [Firebase da LevaGo 2.0](../AVISOS.md) para a exportação. Rever o [fluxo da Play](../../.github/workflows/play-bundle.yml) e executar `python3 -B scripts/google-play/test_check_bundle.py`. O ensaio de pull request usa o número 45 apenas para validar a compilação. A versão de lançamento ainda está por escolher.
 2. Depois da integração, conferir o maior código já utilizado na Play e nas distribuições dessa edição. Em **Actions → LevaGo 2.0 · Google Play → Run workflow**, selecionar `main` e indicar um código superior. A referência fixa protege contra a reutilização do 39. Os códigos posteriores devem ser verificados antes de cada execução.
 3. Conferir o resultado de `bundletool validate`, o manifesto e a soma SHA-256 no registo da execução. Só uma execução manual em `main` exporta o AAB sem assinatura. O artefacto expira em três dias. O repositório é público. Nunca incluir chaves, contas de teste ou documentos no artefacto.
 4. Validar o ficheiro em privado, assinar o AAB com a chave de carregamento e verificar a assinatura com `jarsigner`. Na primeira configuração do [Play App Signing](https://developer.android.com/studio/publish/app-signing), preservar a chave de distribuição da 2.0.39 para que a loja possa atualizar a app instalada. Conferir a impressão digital do **certificado de assinatura da aplicação** na consola antes de distribuir.

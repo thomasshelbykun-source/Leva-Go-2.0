@@ -1,55 +1,29 @@
-# Android da LevaGo
+# LevaGo 2.0 para Android
 
-A aplicação abre [a plataforma oficial](https://levago.pages.dev) para clientes, estafetas e administradores. Mesmo a versão de teste acede aos dados e pagamentos reais.
+A **LevaGo 2.0** é a aplicação principal para clientes, estafetas e administradores. O APK e o pacote da Google Play usam `mz.levago.levago.nova` e dão acesso à [plataforma de produção](https://levago.pages.dev). Mesmo uma cópia de validação pode aceder a dados e pagamentos reais.
 
-## Como gerar um APK
+A [2.0.39](https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/tag/apk-nova-39) serve de referência para as actualizações. Preserva o identificador e o [certificado de distribuição](tool/nova_cert.sha256). A antiga 2.0.29 e a LevaGo Teste têm outros identificadores. Quem usa uma dessas aplicações terá de instalar a LevaGo 2.0 em separado e entrar na sua conta. Os rascunhos locais ficam na aplicação de origem.
 
-Em **Actions → APK Android → Run workflow**, escolhe o ramo `main`. A opção **validar_apenas** gera exclusivamente a versão de teste. Sem seleccionar **preparar_nova**, os outros ramos produzem apenas versões de teste.
+## Preparar o APK
 
-| Versão | Identificador Android | Instalação |
-| --- | --- | --- |
-| LevaGo | `mz.levago.levago` | Actualiza a aplicação oficial com a mesma assinatura. |
-| LevaGo 2.0 | `mz.levago.levago.nova` | Instala em separado. As actualizações desta edição usam a mesma chave permanente. |
-| LevaGo Teste | `mz.levago.levago.teste` | Instala em separado, com sessão própria e chave temporária por compilação. |
+1. Configura os [avisos do Firebase](../docs/AVISOS.md) apenas para a LevaGo 2.0. O ficheiro de cliente vai na variável de Actions `GOOGLE_SERVICES_JSON`. A conta de serviço fica só no servidor.
+2. Em **Actions → APK Android → Run workflow**, escolhe `main` e deixa as opções em branco. O emulador Android 15 usa uma cópia com assinatura descartável. A opção **validar_apenas** faz o teste sem exportar o APK. Se faltar a configuração Android do Firebase, a execução limita-se à validação.
+3. Confirma que o número da compilação é superior aos códigos já distribuídos, incluindo os da Google Play. Em **Artifacts**, extrai `aligned.apk` do pacote `LevaGo-2.0.N-sem-assinatura`, disponível durante sete dias. Este ficheiro ainda precisa de assinatura.
 
-No fluxo original, se faltar o Secret `ANDROID_KEYSTORE_BASE64`, o GitHub gera automaticamente **LevaGo Teste** e mantém os endereços oficiais. A chave de teste é descartada depois da assinatura. Para mudar entre testes com chaves distintas, poderá ser necessário remover apenas a aplicação **LevaGo Teste**, perdendo a sessão e os rascunhos locais dessa versão. Preserva a instalação da LevaGo oficial.
+## Assinar a LevaGo 2.0
 
-O ficheiro fica em **Artifacts** no final da execução. O emulador Android 15 instala a versão 2.0.29, confirma a actualização ou a instalação separada e abre a nova aplicação. A publicação oficial continua sujeita às verificações do site, incluindo o tarifário activo.
-
-## Assinar a edição separada LevaGo 2.0
-
-Usa **Actions → APK Android → Run workflow** com **preparar_nova** marcado e **validar_apenas** desmarcado. O emulador testa a instalação ao lado da 2.0.29 com uma assinatura temporária. A compilação disponibiliza o ficheiro `aligned.apk` sem assinatura em **Artifacts** durante sete dias. Não distribuas esse ficheiro.
-
-Descarrega e extrai o artefacto da execução que acabaste de verificar. Na máquina privada com a chave, o JDK, OpenSSL, `sha256sum` e as ferramentas `aapt2` e `apksigner` do Android SDK no PATH, corre a partir da raiz do repositório
+Usa a máquina privada com a chave da 2.0.39, JDK, OpenSSL, `sha256sum`, `aapt2` e `apksigner` no PATH. Na raiz do repositório, substitui N pelo número da compilação e indica o caminho da chave.
 
 ```sh
-bash mobile/tool/assinar_nova.sh aligned.apk /caminho/LevaGo-nova.p12 LevaGo-2.0.apk
+bash mobile/tool/assinar_nova.sh aligned.apk /caminho/LevaGo-nova.p12 LevaGo-2.0.N.apk
 ```
 
-A palavra-passe é pedida no terminal. O script confere a identidade do APK, o alias `levago-nova`, o certificado público em [nova_cert.sha256](tool/nova_cert.sha256) e as assinaturas Android v2 e v3. Distribui apenas o APK verificado. Este processo não altera o endereço de download da 2.0.29 nem os Secrets de distribuição originais.
+A palavra-passe é pedida no terminal. O script confere o identificador, o alias `levago-nova`, o certificado e as assinaturas Android v2 e v3. Conserva uma cópia de segurança cifrada da chave e guarda a palavra-passe num gestor de palavras-passe. Mantém ambas fora de mensagens e do repositório.
 
-Para conferir o ficheiro distribuído, usa a etiqueta `apk-nova-N` e o nome `LevaGo-2.0.N.apk` na versão do GitHub. Em **APK Android → Run workflow**, preenche **verificar_nova** só com o número `N`. O GitHub verifica a assinatura, a versão, o alinhamento e a abertura do APK descarregado num emulador Android 15 com a 2.0.29 instalada.
+## Verificar e distribuir
 
-Guarda a chave fora do repositório e uma cópia de segurança cifrada em local independente. Conserva a palavra-passe num gestor de palavras-passe. Para actualizar esta edição, usa a mesma chave e um número de versão superior. As sessões e rascunhos das outras instalações ficam separados.
+1. Coloca o APK assinado `LevaGo-2.0.N.apk` na pré-versão `apk-nova-N` do GitHub. Em **APK Android → Run workflow**, preenche **verificar_nova** com N. O fluxo confirma o certificado, a versão e o alinhamento. Para as actualizações posteriores à 2.0.39, também verifica os recursos Firebase. O emulador instala a 2.0.39 e abre a aplicação actualizada sem desinstalar a anterior.
+2. Confere os [avisos num aparelho real](../docs/AVISOS.md) antes da distribuição. A abertura no emulador por si só não comprova o envio de notificações.
+3. Quando a distribuição estiver autorizada, executa o fluxo em `main` com **verificar_nova** igual a N e marca **publicar**. O fluxo repete as verificações e compara o ficheiro com o que foi testado. Só com a plataforma pronta publica a versão `apk-N`, actualiza `apk-latest` e indica o novo número em `app.android_release_build` para o botão de download do site.
 
-## Configurar a assinatura oficial
-
-O Android exige a chave privada que assinou a 2.0.29. O ficheiro [release_cert.sha256](tool/release_cert.sha256) contém apenas a impressão digital pública do certificado. Não é possível recuperar a chave privada a partir de um APK. Guarda uma cópia de segurança da chave e das respectivas palavras-passe num local seguro, fora do repositório.
-
-No computador onde guardas a chave original, usa Python 3, o `keytool` do JDK 17 ou superior e o GitHub CLI com uma conta autorizada a gerir os Secrets da LevaGo. Executa os comandos na raiz do repositório. Substitui o caminho e o alias pelos da tua chave.
-
-```sh
-gh auth login
-python3 mobile/tool/configurar_assinatura.py "/caminho/levago.jks" ALIAS --verificar
-python3 mobile/tool/configurar_assinatura.py "/caminho/levago.jks" ALIAS
-```
-
-O primeiro comando Python confirma a assinatura localmente. O segundo pede confirmação antes de configurar [os Secrets de Actions](https://github.com/thomasshelbykun-source/Leva-Go-2.0/settings/secrets/actions). O utilitário cria uma cópia temporária PKCS12 que contém só a chave seleccionada e uma nova palavra-passe aleatória. O GitHub CLI cifra os valores antes de os enviar. Se a configuração for interrompida, repete o comando completo antes de compilar.
-
-- `ANDROID_KEYSTORE_BASE64` contém a cópia da chave em Base64.
-- `ANDROID_KEY_ALIAS` identifica a chave da cópia.
-- `ANDROID_KEYSTORE_PASSWORD` e `ANDROID_KEY_PASSWORD` dão acesso à cópia.
-
-A variável `ANDROID_CERT_SHA256` é opcional. Se estiver definida, tem de coincidir com a impressão da 2.0.29. Se o certificado for diferente ou faltarem as palavras-passe de uma chave configurada, a execução pára antes da distribuição.
-
-Depois, executa **APK Android** no ramo `main` com **validar_apenas** desmarcado. Mantém a chave e as palavras-passe fora de conversas, commits, pedidos de integração e ficheiros de distribuição.
+A compilação e a verificação por si só mantêm o endereço público em vigor. A Google Play tem um [fluxo próprio](../docs/google-play/README.md) para o mesmo identificador Android.

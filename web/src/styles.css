@@ -786,3 +786,26 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem;
 .file-row { display: flex; gap: .5rem; align-items: center; justify-content: space-between; }
 .file-row span { min-width: 0; font-size: .9rem; overflow-wrap: anywhere; }
 .file-row .btn { flex: none; width: auto; }
+
+.order-alert-setting, .order-alert {
+  display:flex; align-items:center; gap:12px; font-size:.88rem; text-align:left;
+  border-radius:14px; line-height:1.35;
+}
+.order-alert-setting {
+  background:var(--surface); border:1px solid var(--line); color:var(--text);
+  padding:12px 14px; margin-block:4px 12px;
+}
+.order-alert-setting > svg, .order-alert > svg { color:var(--orange); flex-shrink:0; }
+.order-alert-setting div, .order-alert a { flex:1; min-width:0; }
+.order-alert-setting small, .order-alert span { display:block; margin-top:3px; font-size:.8rem; }
+.order-alert-setting button, .order-alert button {
+  min-height:44px; padding:0 8px; border:0; border-radius:10px; color:var(--info);
+  background:var(--surface-2); font:inherit; font-weight:600; cursor:pointer;
+}
+.order-alert {
+  position:fixed; z-index:1500; left:50%; transform:translateX(-50%); top:max(env(safe-area-inset-top),12px);
+  width:min(420px,calc(100% - 24px)); padding:12px 10px 12px 16px; box-sizing:border-box;
+  color:#fff; background:#0d2a4f; box-shadow:0 6px 24px #00193544; border:1px solid #ffffff40;
+}
+.order-alert a { color:white; text-decoration:none; }
+.order-alert button { background:transparent; color:#fff; font-size:1.5rem; min-width:44px; }

@@ -1,3 +1,4 @@
+import { AlertSettings } from '../shared/OrderAlerts';
 import { CourierUpload } from '../shared/CourierUpload';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -23,6 +24,7 @@ export function Dashboard() {
   const [selected, setSelected] = useState<DispatchOrder | null>(null);
   const [history, setHistory] = useState(true);
   return <Page title="Operação de hoje" wide className="dispatch-page">
+    <AlertSettings />
     <Loaded q={queue}>{({ totals, items, alerts }) => <>
       <div className="dispatch-stats">
         <Stat label="Por atribuir" value={totals.waiting} />

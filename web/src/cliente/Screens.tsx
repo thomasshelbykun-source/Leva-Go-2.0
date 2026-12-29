@@ -1,3 +1,4 @@
+import { AlertSettings } from '../shared/OrderAlerts';
 import { AccountAvatar, ProfilePhoto } from '../shared/ProfilePhoto';
 import { IN_APP } from '../shared/inapp';
 import { newIdempotencyKey } from '../shared/api';
@@ -68,6 +69,7 @@ export function Home() {
         <Loaded q={q}>
           {(h) => (
             <>
+              <AlertSettings />
               {cfg && !cfg.open_now && <Notice tone="warn">Estamos fora do horário. Podes agendar uma entrega.</Notice>}
               {h.needs_plan ? <HomeNoPlan h={h} /> : <HomeWithPlan h={h} />}
             </>
@@ -106,7 +108,7 @@ function HomeWithPlan({ h }: { h: any }) {
       <Link to="/cliente/planos" className="cx-card cx-balance">
         <span className="cx-row-icon cx-orange"><Icon name="box" size={34} /></span>
         <span className="cx-row-text">
-          <strong>{s.remaining} de {s.total} viagens disponíveis</strong>
+          <strong>{s.remaining} de {s.total} {s.total === 1 ? 'entrega disponível' : 'viagens disponíveis'}</strong>
           <small>Válido até: {shortDate(s.period_end)}</small>
         </span>
         <Icon name="chevronRight" size={20} />
@@ -198,7 +200,7 @@ export function PlanGrid({ plans, recommended }: { plans: any[]; recommended?: s
             </span>
             {p.description && <small>{p.description}</small>}
             <span className="cx-plan-price">{mt(p.price_cents)}</span>
-            <span className="cx-plan-qty">{p.deliveries_included} {p.deliveries_included === 1 ? 'viagem' : 'viagens'}</span>
+            <span className="cx-plan-qty">{p.deliveries_included} {p.deliveries_included === 1 ? 'entrega' : 'viagens'}</span>
             {!!p.service_types?.length && <small>{p.service_types.map((v: string) => SERVICE[v]).join(' e ')}{p.max_weight_kg ? ` até ${p.max_weight_kg} kg` : ''}</small>}
             <span className="cx-plan-days">Válido por {p.period_days} dias</span>
             <button
@@ -329,6 +331,7 @@ export function Notifications({ base }: { base: string }) {
         </Button>
       }
     >
+      <AlertSettings />
       <Loaded q={q}>
         {(items) =>
           items.length === 0 ? (

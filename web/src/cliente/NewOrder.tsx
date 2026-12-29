@@ -277,7 +277,7 @@ export function NewOrder() {
           <Icon name="box" size={26} />
           <span className="cx-row-text">
             <strong>Pacote {plan.plan_name} activo</strong>
-            <small>{plan.remaining} de {plan.total} viagens disponíveis</small>
+            <small>{plan.remaining} de {plan.total} {plan.total === 1 ? 'entrega disponível' : 'viagens disponíveis'}</small>
           </span>
         </div>
       )}

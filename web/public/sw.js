@@ -50,3 +50,34 @@ self.addEventListener('fetch', (e) => {
     );
   }
 });
+
+// Apenas mensagens de encomendas. Nunca abrir ligações externas através de um aviso.
+function orderPath(path) {
+  return typeof path === 'string' && /^\/(cliente\/encomendas|admin\/encomendas|estafeta\/tarefa)\/[A-Za-z0-9_-]{1,80}$/.test(path);
+}
+self.addEventListener('push', (e) => {
+  if (!e.data) return;
+  const {receipt} = e.data.json();
+  if (!receipt) return;
+  e.waitUntil((async () => {
+    const res = await fetch('/v1/alerts/display', {method:'POST',cache:'no-store',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({receipt})});
+    if (res.status !== 200) return;
+    const item = await res.json();
+    if (!orderPath(item.path) || !item.id) return;
+    await self.registration.showNotification(item.title, {
+      body: item.body, tag: item.id, icon: '/icon.svg', data: { path: item.path },
+    });
+  })());
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const path = e.notification.data?.path;
+  if (!orderPath(path)) return;
+  e.waitUntil((async () => {
+    const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+    const current = windows.find(client => new URL(client.url).pathname === path);
+    if (current) return current.focus();
+    return self.clients.openWindow(path);
+  })());
+});

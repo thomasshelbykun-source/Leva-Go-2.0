@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Assina apenas a edição independente da LevaGo. Executar na máquina que guarda a chave.
+# Assina apenas a aplicação principal LevaGo 2.0. Executar na máquina que guarda a chave.
 set -euo pipefail
 umask 077
-src=${1:?Indique o aligned.apk gerado por preparar_nova}
+src=${1:?Indique o aligned.apk gerado pelo fluxo APK Android}
 key=${2:?Indique a chave PKCS12 da LevaGo 2.0}
 out=${3:?Indique o novo APK de destino}
 [[ -f "$src" && -f "$key" && ! -e "$out" && "$out" == *.apk ]] || {
@@ -12,18 +12,18 @@ out=${3:?Indique o novo APK de destino}
 expected=$(cat "$(dirname "$0")/nova_cert.sha256")
 identity=$(aapt2 dump badging "$src")
 grep -Fq "package: name='mz.levago.levago.nova' " <<< "$identity" || {
-  echo 'O APK não pertence à edição independente.' >&2
+  echo 'O APK não pertence à LevaGo 2.0.' >&2
   exit 1
 }
 if apksigner verify "$src" >/dev/null 2>&1; then
   echo 'É necessário usar o ficheiro sem assinatura do GitHub.' >&2
   exit 1
 fi
-IFS= read -rs -p 'Palavra-passe da nova chave: ' LEVAGO_NOVA_PASSWORD
+IFS= read -rs -p 'Palavra-passe da chave da LevaGo 2.0: ' LEVAGO_NOVA_PASSWORD
 export LEVAGO_NOVA_PASSWORD
 printf '\n' >&2
 actual=$(keytool -exportcert -keystore "$key" -alias levago-nova -storepass:env LEVAGO_NOVA_PASSWORD | sha256sum | cut -d' ' -f1)
-[[ "$actual" == "$expected" ]] || { echo 'O certificado da nova edição não coincide.' >&2; exit 1; }
+[[ "$actual" == "$expected" ]] || { echo 'O certificado da LevaGo 2.0 não coincide.' >&2; exit 1; }
 tmp=$(mktemp -d "$(dirname "$out")/levago.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 apksigner sign --ks "$key" --ks-key-alias levago-nova --ks-pass env:LEVAGO_NOVA_PASSWORD \

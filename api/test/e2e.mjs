@@ -145,6 +145,9 @@ async function main() {
     ok(o1b.status === 200 && o1b.data.id === o1.data.id, 'repetição com a mesma chave devolve o mesmo pedido');
     ok((await api('POST', '/orders', { token: cli.token, body: orderBody, idem: 'pedido-0002' })).status === 409, 'cotação já usada não cria segundo pedido');
     const orderId = o1.data.id;
+    const alerts = async token => (await api('GET','/alerts',{token})).data;
+    ok((await api('GET','/alerts')).status === 401, 'avisos exigem uma sessão');
+    ok((await alerts(adminToken)).length===0, 'não há oferta enquanto o pagamento estiver pendente');
     const restore = await api('PUT', '/admin/commission', { token: adminToken, body: {
       platform_bps: currentCommission.platform_bps, version: changed.data.version, reason: 'Repor a comissão para os pedidos seguintes',
     } });
@@ -169,6 +172,37 @@ async function main() {
     ok(afterPay.data.status === 'PENDENTE_ATRIBUICAO' && afterPay.data.payment_status === 'succeeded', 'pagamento confirmado; falha fora de ordem não desfaz');
 
     console.log('Estafetas (BR-05, BR-08)');
+    const adminAlerts = await alerts(adminToken);
+    ok(adminAlerts.length===1 && adminAlerts[0].path==='/admin/encomendas/'+orderId &&
+      (await alerts(adm.token)).length===0, 'um aviso ao ADM após confirmação, isolado da sessão de cliente');
+    const deviceKey = crypto.randomUUID();
+    const registerDevice = (token, key) => api('POST','/alerts/register',{token,body:{key,transport:'android',address:''}});
+    const deviceAlerts = () => fetch(BASE+'/alerts/device',{headers:{'X-Alert-Key':deviceKey}});
+    const extraAdmin = await login('841000001','admin');
+    ok((await registerDevice(extraAdmin,deviceKey)).status===200 && (await (await deviceAlerts()).json())[0]?.id===adminAlerts[0].id,
+       'Android recupera o mesmo aviso sem expor os dados da sessão');
+    ok((await api('GET','/auth/me',{token:deviceKey})).status===401,'chave de avisos não dá acesso à conta');
+    await api('POST','/auth/logout',{token:extraAdmin});
+    ok((await deviceAlerts()).status===401, 'terminar sessão desactiva as notificações no dispositivo');
+    ok((await api('POST','/alerts/register',{token:adminToken,body:{key:crypto.randomUUID(),transport:'web',
+      address:'https://example.org',auth:'A'.repeat(22),p256dh:'B'.repeat(87)}})).status===400, 'recusa destinos que não são de Web Push');
+    let receipt;
+    if (!workers) {
+      const keyPair = await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+      const webDevice = {key:crypto.randomUUID(),transport:'web',address:'https://fcm.googleapis.com/fcm/send/levago-mock',
+        auth:randomBytes(16).toString('base64url'),p256dh:Buffer.from(await crypto.subtle.exportKey('raw',keyPair.publicKey)).toString('base64url')};
+      const reg = await api('POST','/alerts/register',{token:adminToken,body:webDevice});
+      ok(reg.status===200, 'autorizar o navegador para avisos');
+      for(let tries=0;tries<50 && !receipt;tries++) {
+        const rows = (await adminSql(dbUrl, 'SELECT receipt FROM alert_deliveries WHERE event_id=$1 AND next_attempt IS NULL',[adminAlerts[0].id])).rows;
+        receipt = rows[0]?.receipt;
+        if (!receipt) await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      ok(receipt && (await api('POST','/alerts/display',{body:{receipt}})).data.id===adminAlerts[0].id,
+        'o envio Web Push simulado entrega um recibo válido apenas para a oferta actual');
+    }
+    const webKeys = (await api('GET','/alerts/web-key',{token:adminToken})).data;
+    ok(webKeys.publicKey?.length===87 && Object.keys(webKeys).length===1,'a chave privada de Web Push não sai da API');
     const c1 = await register('Elias Estafeta', '845000001', 'estafeta');
     const c2 = await register('Fátima Estafeta', '845000002', 'estafeta');
     for (const c of [c1, c2]) {
@@ -221,6 +255,11 @@ async function main() {
       (await bikeView()).data.vehicles.find(v=>v.id===retry.data.vehicle_id)?.plate==='TESTE-3', 'candidato corrige a matrícula da motorizada em análise');
     ok((await api('POST', `/admin/applications/${retry.data.application_id}/review`, { token: adminToken, body: { decision: 'approved', reason: 'Tentar usar a bicicleta anterior' } })).status === 409, 'a bicicleta aprovada anteriormente não libera a candidatura da motorizada');
 
+    ok((await alerts(c1.token))[0]?.path==='/estafeta/tarefa/'+orderId && (await alerts(c2.token)).length===1 &&
+      (await alerts(cli.token)).length===0,'oferta aos dois estafetas elegíveis, sem aviso prematuro ao cliente');
+    await api('POST','/courier/availability',{token:c1.token,body:{online:false}});
+    ok((await alerts(c1.token)).length===0,'não envia ofertas ao estafeta offline');
+    await api('POST','/courier/availability',{token:c1.token,body:{online:true}});
     const avail = await api('GET', '/courier/orders/available', { token: c1.token });
     const offer = avail.data.items.find((x) => x.id === orderId);
     ok(!!offer && offer.dropoff_area && !offer.recipient, 'pedido disponível mostra só zona aproximada do destino');
@@ -231,6 +270,14 @@ async function main() {
       api('POST', `/courier/orders/${orderId}/accept`, { token: c1.token }),
       api('POST', `/courier/orders/${orderId}/accept`, { token: c2.token }),
     ]);
+    if (receipt) {
+      ok((await api('POST','/alerts/display',{body:{receipt}})).status===204,'recibo atrasado já não mostra uma oferta aceite');
+      await api('POST','/alerts/disable',{token:adminToken});
+    }
+    const acceptedAlerts = await alerts(cli.token);
+    ok(acceptedAlerts.length===1 && acceptedAlerts[0].body==='A sua encomenda foi aceite.' &&
+      acceptedAlerts[0].path==='/cliente/encomendas/'+orderId && Object.keys(acceptedAlerts[0]).sort().join(',')==='body,id,path,title'
+      && (await alerts(adminToken)).length===0 && (await alerts(c2.token)).length===0, 'um só aviso de aceite ao cliente sem códigos e sem oferta caducada');
     const winner = a1.status === 200 ? c1 : c2;
     const other0 = a1.status === 200 ? c2 : c1;
     ok([a1.status, a2.status].sort().join(',') === '200,409', 'dois estafetas em simultâneo: só um aceita');
@@ -342,9 +389,15 @@ async function main() {
     const q4 = await api('POST', '/quotes', { token: cli.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'normal' } });
     ok(!q4.data.covered_by_subscription && q4.data.total_cents > 0, 'benefício consumido uma só vez');
 
+    ok((await api('POST', '/courier/orders/'+o3.data.id+'/decline', {token:winner.token})).status===200 &&
+      !(await alerts(winner.token)).some(a=>a.path.endsWith(o3.data.id)) &&
+      !(await api('GET','/courier/orders/available',{token:winner.token})).data.items.some(o=>o.id===o3.data.id) &&
+      (await alerts(loser.token)).some(a=>a.path.endsWith(o3.data.id)), 'recusar uma oferta aberta não a retira aos outros estafetas');
     console.log('Atribuição manual pelo Admin');
     const busy = await api('POST', `/admin/orders/${o3.data.id}/assign`, { token: adminToken, body: { courier_id: loser.user.id, reason: 'Mais próximo' } });
     ok(busy.status === 200, 'admin atribui pedido a estafeta elegível');
+    ok((await alerts(loser.token)).some(a=>a.path.endsWith(o3.data.id) && a.body.includes('atribuída')) &&
+      !(await alerts(adminToken)).some(a=>a.path.endsWith(o3.data.id)), 'atribuição directa alerta apenas o destinatário');
     const offered = await api('GET', '/courier/orders/available', { token: loser.token });
     ok(offered.data.items.some((x) => x.id === o3.data.id && x.offered_to_me), 'estafeta vê a tarefa atribuída');
     const audit = await api('GET', '/admin/audit?entity=order', { token: adminToken });
@@ -436,11 +489,16 @@ async function main() {
     const pc = await register('Paula Plano', '844000002');
     const p_h0 = await api('GET', '/home', { token: pc.token });
     ok(p_h0.data.needs_plan && ['plano-basico','plano-essencial','plano-plus','plano-empresarial'].every((id) => p_h0.data.plans.some((x) => x.id === id)), 'cliente novo vê os 4 planos na página inicial');
+    const basic = p_h0.data.plans.find(x => x.id === 'plano-basico');
+    ok(basic.price_cents === 15000 && basic.deliveries_included === 1 && basic.period_days === 60, 'Básico de 150 MT para uma entrega, válido por 60 dias');
+    const oldBasic = await api('POST','/subscriptions',{token:pc.token,body:{plan_id:basic.id}});
+    await adminSql(dbUrl, `UPDATE subscriptions SET plan_snapshot=(plan_snapshot::jsonb || '{"price_cents":30000,"deliveries_included":3}'::jsonb)::text WHERE id=$1`, [oldBasic.data.id]);
     const p_s2 = await api('POST', '/subscriptions', { token: pc.token, body: { plan_id: 'plano-basico' } });
+    ok(p_s2.data.id !== oldBasic.data.id && p_s2.data.amount_cents===15000, 'escolher a nova oferta não reutiliza um pagamento pendente de 300 MT');
     const p_sp2 = await api('POST', '/payments/intents', { token: pc.token, body: { subscription_id: p_s2.data.id, provider: 'sandbox', msisdn: '842000002' }, idem: 'pag-sub-2' });
     await api('POST', `/payments/intents/${p_sp2.data.id}/simulate`, { token: pc.token, body: { outcome: 'succeeded' } });
     const p_h1 = await api('GET', '/home', { token: pc.token });
-    ok(!p_h1.data.needs_plan && p_h1.data.subscription.remaining === 3, 'com plano activo a página inicial mostra o saldo (3)');
+    ok(!p_h1.data.needs_plan && p_h1.data.subscription.remaining === 1, 'com plano activo a página inicial mostra o saldo (1)');
     ok((await api('POST','/account/delete',{token:pc.token,body:{password:'segredo123',confirm_user_id:pc.user.id}})).data.error==='credito_activo',
        'viagens pagas por utilizar ficam protegidas');
     const p_qn2 = await api('POST', '/quotes', { token: pc.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'normal' } });
@@ -452,15 +510,15 @@ async function main() {
     ok(oldQuote.status === 409 && oldQuote.data.error === 'saldo_alterado', 'expiração após cotação não gera cobrança automática');
     await adminSql(dbUrl, 'UPDATE subscriptions SET current_period_end=$1 WHERE id=$2', [p_h1.data.subscription.period_end, p_s2.data.id]);
     const p_qe2 = await api('POST', '/quotes', { token: pc.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'expressa' } });
-    ok(p_qe2.data.total_cents === 0 && p_qe2.data.covered_by_subscription && p_qe2.data.plan_remaining === 3, 'Expressa incluída, sem suplemento');
+    ok(p_qe2.data.total_cents === 0 && p_qe2.data.covered_by_subscription && p_qe2.data.plan_remaining === 1, 'Expressa incluída, sem suplemento');
     const p_oe2 = await api('POST', '/orders', { token: pc.token, body: { ...orderBody, quote_id: p_qe2.data.quote_id, payment_method: 'sandbox' }, idem: 'pedido-p001' });
     ok(p_oe2.data.status === 'PENDENTE_ATRIBUICAO' && p_oe2.data.payment_method === 'subscricao' && p_oe2.data.price_cents === 0, 'o servidor dá prioridade ao pacote mesmo se receber método de pagamento');
     const p_pe2 = await api('POST', '/payments/intents', { token: pc.token, body: { order_id: p_oe2.data.id, provider: 'sandbox', msisdn: '842000002' }, idem: 'pag-p001' });
     ok(p_pe2.status === 409 && p_pe2.data.error === 'pagamento_desnecessario', 'API impede cobrança de uma viagem do pacote');
-    ok((await api('GET', '/home', { token: pc.token })).data.subscription.remaining === 2, 'Expressa desconta 1 viagem');
+    ok((await api('GET', '/home', { token: pc.token })).data.subscription.remaining === 0, 'Expressa desconta 1 viagem');
     const p_ce2 = await api('POST', `/orders/${p_oe2.data.id}/cancel`, { token: pc.token, body: { reason: 'Mudei de ideias' } });
     const p_h2 = await api('GET', '/home', { token: pc.token });
-    ok(p_ce2.data.status === 'CANCELADO' && p_h2.data.subscription.remaining === 3 && p_h2.data.express_credits === 0, 'cancelar antes da recolha devolve só a viagem');
+    ok(p_ce2.data.status === 'CANCELADO' && p_h2.data.subscription.remaining === 1 && p_h2.data.express_credits === 0, 'cancelar antes da recolha devolve só a viagem');
     await adminSql(dbUrl, "UPDATE pricing_versions SET status='retired' WHERE id='pricing-test-1'");
     const noRates = (await api('GET', '/config')).data;
     const unpriced = await api('POST', '/quotes', {token: cli.token, body: normalTrip});
@@ -473,6 +531,7 @@ async function main() {
     const p_or1 = await api('POST', '/orders', { token: pc.token, body: { ...orderBody, quote_id: p_qr.data.quote_id, payment_method: 'subscricao', order_kind: 'recolha', pickup_details: { establishment_type: 'farmacia', establishment_name: 'Farmácia Central', order_ref: 'F-12', paid_confirmed: true } }, idem: 'pedido-p004' });
     ok(p_or1.status === 201 && p_or1.data.order_kind === 'recolha' && p_or1.data.pickup_details.establishment_name === 'Farmácia Central', '«Pedir recolha» criado com o plano');
 
+    ok((await api('POST', `/orders/${p_or1.data.id}/cancel`, {token:pc.token,body:{reason:'Recolha retirada'}})).data.status==='CANCELADO','cancelar a recolha repõe a entrega do Básico');
     console.log('Testes por função e por ecrã');
     const ids = await testarFuncoes({ api, ok, register, login, photo, adminSql, dbUrl, adminToken, admin2Token, cli, winner, orderId, orderBody, pc, BASE });
     const phoneOnly = {name:'Conta SMS de teste', phone:'844222608', password:'conta-teste123',

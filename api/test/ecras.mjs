@@ -127,6 +127,44 @@ export async function testarEcras(ctx) {
 
   try {
     {
+      const context = await browser.newContext({viewport:{width:360,height:780},serviceWorkers:'block'});
+      await context.addInitScript(t => {
+        localStorage.setItem('levago.cliente.token',t);
+        window.configured = [];
+        window.LevaGoAlerts = { postMessage(raw) {
+          const msg = JSON.parse(raw);
+          if (msg.action==='permission') window.dispatchEvent(new CustomEvent('levago:permission',
+            {detail:{allowed:true,app:msg.app,token:null}}));
+          if (msg.action==='configure') window.configured.push(msg.key);
+        }};
+      },cli.token);
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      const path = '/cliente/encomendas/'+ctx.orderId;
+      const ack = {id:'test-avisos-1',title:'LevaGo · LG-1',body:'A sua encomenda foi aceite.',path};
+      let items = [];
+      await page.route('**/v1/alerts',route=>route.fulfill({json:items}));
+      await page.goto(SCREEN_ORIGIN+'/cliente?app=android',{waitUntil:'networkidle'});
+      items = [ack];
+      await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+      const banner = page.locator('.order-alert');
+      await banner.waitFor();
+      ok(await banner.locator('a').getAttribute('href')===path && (await banner.innerText()).includes(ack.body),
+        'quando a rede volta, o aviso de aceite abre a encomenda certa');
+      await banner.getByRole('button',{name:'Fechar aviso'}).click();
+      await page.reload({waitUntil:'networkidle'});
+      ok(await banner.count()===0,'reabrir a app não repete um aviso dispensado');
+      const controls=page.locator('.order-alert-setting');
+      await controls.getByRole('button',{name:'Activar',exact:true}).click();
+      await controls.getByRole('button',{name:'Desactivar'}).waitFor();
+      ok(await page.evaluate(()=>window.configured[0]?.length===36 && document.documentElement.scrollWidth<=360),
+        'a autorização Android simulada regista uma chave limitada e cabe no telemóvel');
+      await controls.getByRole('button',{name:'Desactivar'}).click();
+      await controls.getByRole('button',{name:'Activar',exact:true}).waitFor();
+      ok(await page.evaluate(()=>window.configured.at(-1)===''),'desactivar retira o dispositivo Android do painel');
+      await context.close();
+    }
+    {
       const { page, context } = await open('cliente','/cliente/perfil?app=android');
       await page.getByRole('link',{name:'Eliminar conta'}).click();
       ok(await page.getByRole('button',{name:'Eliminar definitivamente'}).isDisabled(),
@@ -488,7 +526,7 @@ export async function testarEcras(ctx) {
     for (const covered of [false, true]) {
       const { page, errors, context } = await open('cliente', covered ? '/cliente/nova?app=android' : '/cliente/nova', covered ? ctx.pc.token : cli.token);
       const shot = async (n) => process.env.E2E_SHOTS && page.screenshot({ path: join(process.env.E2E_SHOTS, `nova-${covered ? 'pacote-' : ''}${n}.png`), fullPage: true });
-      if (covered) ok(await page.getByText('2 de 3 viagens disponíveis').isVisible(), 'Android mostra o saldo do pacote ao escolher os locais');
+      if (covered) ok(await page.getByText('1 de 1 entrega disponível').isVisible(), 'Android mostra o saldo do pacote ao escolher os locais');
       await shot('1-locais');
       const fields = page.getByPlaceholder('Escreve o nome do bairro');
       await fields.nth(0).fill('icid');
@@ -531,7 +569,7 @@ export async function testarEcras(ctx) {
       const confirmBtn = page.getByRole('button', { name: /Confirmar/ });
       const radios = page.locator('input[name="metodo"]');
       if (covered) {
-        ok((await radios.count()) === 0 && body.includes('Sem pagamento adicional') && body.includes('1 de 3') && body.includes('Expressa') && !body.includes('Suplemento'), 'Expressa incluída mostra o saldo previsto sem pedir pagamento');
+        ok((await radios.count()) === 0 && body.includes('Sem pagamento adicional') && body.includes('0 de 1') && body.includes('Expressa') && !body.includes('Suplemento'), 'Expressa incluída mostra o saldo previsto sem pedir pagamento');
       } else {
         ok((await radios.count()) > 0 && body.includes('Pagamento por viagem') && body.includes('Total a pagar'), 'sem saldo vê o preço e escolhe como pagar');
       }
@@ -544,7 +582,7 @@ export async function testarEcras(ctx) {
       if (covered) {
         await page.getByText('Ivagalane: Casa azul, junto à escola', {exact:true}).first().waitFor({ timeout: 15000 });
         const home = (await api('GET', '/home', {token:ctx.pc.token})).data;
-        ok(page.url().includes('/cliente/encomendas/') && home.subscription.remaining === 1, 'vai directo para a encomenda e desconta só uma viagem');
+        ok(page.url().includes('/cliente/encomendas/') && home.subscription.remaining === 0, 'vai directo para a encomenda e desconta só uma viagem');
         const id = new URL(page.url()).pathname.split('/').pop();
         const codes = await page.evaluate(key => ({
           pickup:sessionStorage.getItem('levago.pickup.'+key), delivery:sessionStorage.getItem('levago.code.'+key),
