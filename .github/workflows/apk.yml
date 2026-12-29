@@ -150,6 +150,8 @@ jobs:
           "$sdk/zipalign" -P 16 -f 4 "$source_apk" build/aligned.apk
           "$sdk/aapt" dump badging build/aligned.apk > "$RUNNER_TEMP/identidade.txt"
           grep -F "package: name='$PACKAGE' versionCode='$GITHUB_RUN_NUMBER' versionName='2.0.$GITHUB_RUN_NUMBER'" "$RUNNER_TEMP/identidade.txt"
+          "$sdk/aapt" dump permissions build/aligned.apk
+          grep -F 'android.permission.POST_NOTIFICATIONS' "$RUNNER_TEMP/identidade.txt"
           if "$sdk/apksigner" verify build/aligned.apk 2>/dev/null; then
             echo '::error::A compilação já inclui uma assinatura inesperada.'
             exit 1
