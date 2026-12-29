@@ -9,7 +9,7 @@ Protótipo navegável da app Cliente, feito a partir dos 19 ecrãs do documento
 - `docs/LevaGo_Resumo_Ecras.xlsx`: o mesmo resumo em folha de cálculo (regras, ecrãs, incoerências).
 
 ## Regras implementadas
-- Planos: 300 MT/3, 600 MT/7, 1.000 MT/13 e 2.000 MT/28 encomendas.
+- Planos: 150 MT/1, 600 MT/7, 1.000 MT/13 e 2.000 MT/28 encomendas.
 - Normal: desconta 1 encomenda, sem pagamento adicional (1–3 h).
 - Expressa: desconta 1 encomenda e cobra 150 MT, ou usa crédito Expressa (15 min–1 h).
 - Cancelar antes da recolha devolve a encomenda ao plano. Se a Expressa já foi paga, fica crédito Expressa, sem reembolso em dinheiro.

@@ -103,12 +103,13 @@ r.get('/orders/available', async (c) => {
     c.env.DB,
     `SELECT id, code, status, assigned_courier_id, service_type, weight_kg, road_distance_m, price_cents, independent_share_bps, payment_method, payment_status, pickup_snapshot, dropoff_snapshot, created_at, scheduled_at, customer_id
        FROM orders
-      WHERE (status = 'PENDENTE_ATRIBUICAO' AND (scheduled_at IS NULL OR scheduled_at <= ?))
+      WHERE (status = 'PENDENTE_ATRIBUICAO' AND (scheduled_at IS NULL OR scheduled_at <= ?)
+        AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.order_id=orders.id AND a.courier_id=? AND a.status='declined'))
          OR (status = 'ATRIBUIDO' AND assigned_courier_id = ?)
       ORDER BY CASE service_type WHEN 'expressa' THEN 0 ELSE 1 END, created_at
       LIMIT 30`,
     new Date(Date.now() + 30 * 60_000).toISOString(),
-    u.id,
+    u.id, u.id,
   );
   const contract = await getSetting(c.env.DB, 'courier_pay', { own_per_delivery_cents: 0 });
   return c.json({
@@ -220,6 +221,12 @@ r.post('/orders/:id/decline', async (c) => {
   const u = requireRole(c, 'courier');
   const payload = await c.req.text();
   const b = need<{ reason?: string }>(payload ? JSON.parse(payload) : {}, { reason: v.optStr(300) });
+  // Uma oferta aberta é recusada só por este estafeta. O pedido continua na fila dos outros.
+  const declined = await run(c.env.DB, `INSERT INTO assignments(id,order_id,courier_id,status,reason,responded_at)
+    SELECT ?, order_id, ?, 'declined', ?, now_iso() FROM session_order_alerts
+    WHERE session_id=? AND order_id=? AND kind='PENDENTE_ATRIBUICAO'`,
+    uuid(), u.id, b.reason, u.sessionId, c.req.param('id'));
+  if (declined.meta.changes) return c.json({ ok: true });
   const o = await one<OrderRow>(c.env.DB, "SELECT * FROM orders WHERE id = ? AND assigned_courier_id = ? AND status = 'ATRIBUIDO'", c.req.param('id'), u.id);
   if (!o) throw notFound();
   const ok = await transition(c.env.DB, o, 'PENDENTE_ATRIBUICAO', { id: u.id, role: 'courier' }, {

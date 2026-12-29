@@ -848,7 +848,10 @@ r.post('/subscriptions', async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare('SELECT id FROM users WHERE id=? FOR UPDATE').bind(u.id),
     c.env.DB.prepare(`UPDATE subscriptions s SET status='cancelled', cancelled_at=? WHERE customer_id=?
-      AND status='pending_payment' AND plan_id<>?`).bind(nowIso(), u.id, b.plan_id),
+      AND status='pending_payment' AND (plan_id<>?
+        OR plan_snapshot::jsonb->>'price_cents' IS DISTINCT FROM ?
+        OR plan_snapshot::jsonb->>'deliveries_included' IS DISTINCT FROM ?)`)
+      .bind(nowIso(), u.id, b.plan_id, String(plan.price_cents), String(plan.deliveries_included)),
     c.env.DB.prepare(`INSERT INTO subscriptions (id,customer_id,plan_id,plan_snapshot)
       SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM subscriptions WHERE customer_id=? AND status='pending_payment')
         AND NOT EXISTS (SELECT 1 FROM subscriptions s JOIN subscription_entitlements e

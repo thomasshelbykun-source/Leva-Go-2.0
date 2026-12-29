@@ -27,7 +27,10 @@ export function setToken(app: AppName, token: string | null, remember = true) {
     localStorage.removeItem(tokenKey(app));
     sessionStorage.removeItem(tokenKey(app));
     if (token) (remember ? localStorage : sessionStorage).setItem(tokenKey(app), token);
-    if (!token) forgetPlace(app);
+    if (!token) {
+      forgetPlace(app);
+      window.LevaGoAlerts?.postMessage(JSON.stringify({action:'configure',app,key:''}));
+    }
   } catch {
     /* armazenamento indisponível: a sessão dura só esta página */
   }

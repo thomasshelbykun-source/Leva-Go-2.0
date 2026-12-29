@@ -47,6 +47,8 @@ jobs:
           channel: stable
           flutter-version: '3.50.3'
       - name: Verificar a assinatura anterior e preparar a edição nova
+        env:
+          GOOGLE_SERVICES_JSON: ${{ vars.GOOGLE_SERVICES_JSON }}
         run: |
           sdk="$ANDROID_HOME/build-tools/35.0.0"
           "$sdk/apksigner" verify --print-certs "$RUNNER_TEMP/previous.apk" > "$RUNNER_TEMP/cert.txt"

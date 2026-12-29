@@ -4,6 +4,8 @@ import { all, ApiError, getSetting, nowIso, one, parseJson, run, type Env, type 
 import { getDb, isNeonUrl, openDb, openHttpDb } from './lib/db.js';
 import { fitsBusinessHours, type OrderStatus } from './lib/domain.js';
 import { envFlags, publishedRates, loadHours, loadSession, notifyStmt, transition, type OrderRow } from './lib/services.js';
+import alerts from './routes/alerts.js';
+import { deliverAlerts } from './lib/order-alerts.js';
 import wallet from './routes/wallet.js';
 import { refreshWallet } from './lib/wallet.js';
 import admin from './routes/admin.js';
@@ -36,6 +38,7 @@ export function loadEnv(bindings?: Vars0): Env {
     ENVIRONMENT: e.ENVIRONMENT ?? (bindings ? 'production' : 'staging'),
     CORS_ORIGINS: e.CORS_ORIGINS ?? (bindings ? 'https://levago.pages.dev' : 'http://localhost:5173'),
     CRON_SECRET: e.CRON_SECRET,
+    FCM_SERVICE_ACCOUNT: e.FCM_SERVICE_ACCOUNT,
     // Serviços públicos de teste; troque por servidores próprios em produção.
     ROUTING_OSRM_URL: e.ROUTING_OSRM_URL ?? 'https://router.project-osrm.org',
     GEOCODER_URL: e.GEOCODER_URL ?? 'https://nominatim.openstreetmap.org',
@@ -52,6 +55,16 @@ export function loadEnv(bindings?: Vars0): Env {
 }
 
 let lastHousekeeping = 0;
+let lastAlerts = 0;
+
+// Iniciar logo depois de um pedido, pagamento ou mudança de disponibilidade.
+// Leituras ocasionais retomam envios temporariamente falhados e encomendas agendadas.
+function afterRequest(env: Env, method: string, path: string) {
+  const change = method !== 'GET' && /\/(orders|payments|online|availability|alerts\/register)(\/|$)/.test(path);
+  if (!change && Date.now() - lastAlerts < 30_000) return Promise.resolve();
+  lastAlerts = Date.now();
+  return deliverAlerts(env).catch(() => console.warn('Avisos de encomendas pendentes.'));
+}
 
 app.use('*', async (c, next) => {
   if (onWorkers()) {
@@ -60,12 +73,13 @@ app.use('*', async (c, next) => {
     try {
       await next();
     } finally {
-      c.executionCtx.waitUntil(c.env.DB.close());
+      c.executionCtx.waitUntil(afterRequest(c.env, c.req.method, c.req.path).finally(() => c.env.DB.close()));
     }
     return;
   }
   c.env = loadEnv();
   await next();
+  void afterRequest(c.env, c.req.method, c.req.path);
   // Servidor local: limpeza no máximo uma vez a cada 15 minutos, depois da resposta.
   if (Date.now() - lastHousekeeping > 15 * 60_000) {
     lastHousekeeping = Date.now();
@@ -172,6 +186,7 @@ app.get('/v1/internal/housekeeping', async (c) => {
 });
 
 app.route('/v1/auth', auth);
+app.route('/v1/alerts', alerts);
 app.route('/v1/wallet', wallet);
 app.route('/v1', customer);
 app.route('/v1/courier', courier);
@@ -210,6 +225,8 @@ export async function housekeeping(env: Env) {
   }
   await run(db, 'DELETE FROM quotes WHERE used_at IS NULL AND expires_at < ?', new Date(Date.now() - 86_400_000).toISOString());
   await run(db, 'DELETE FROM rate_limits WHERE bucket < ?', new Date(Date.now() - 48 * 3_600_000).toISOString());
+  await run(db, 'DELETE FROM alert_devices WHERE session_id IN (SELECT id FROM sessions WHERE revoked_at IS NOT NULL OR expires_at<=now_iso())');
+  await deliverAlerts(env);
   await run(db, 'DELETE FROM sessions WHERE expires_at < ?', new Date(Date.now() - 7 * 86_400_000).toISOString());
 }
 

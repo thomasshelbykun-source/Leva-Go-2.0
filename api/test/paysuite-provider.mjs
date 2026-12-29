@@ -9,6 +9,11 @@ const openingAttempts = new Map();
 let failNextList = false;
 const fetchOriginal = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
+  if (String(url)==='https://fcm.googleapis.com/fcm/send/levago-mock') {
+    const h = new Headers(init.headers);
+    return new Response(null,{status: h.get('content-encoding')==='aes128gcm' &&
+      h.get('authorization')?.startsWith('vapid ') && init.body.length>100 ? 201 : 400});
+  }
   if (String(url).startsWith(root+'payouts') || String(url).startsWith(root+'refunds')) {
     if (init.headers.Authorization!=='Bearer token-do-painel-de-teste') return new Response(null,{status:401});
     if (init.method==='POST') {

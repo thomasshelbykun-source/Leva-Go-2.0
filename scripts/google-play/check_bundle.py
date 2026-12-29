@@ -29,6 +29,10 @@ def check(archive, manifest, code):
     allowed = {"android.permission." + key for key in (
         "INTERNET", "ACCESS_NETWORK_STATE", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION")}
     require(allowed <= permissions, "Faltam permissões da versão de referência")
+    # Canal de avisos e tarefas de recuperação de rede (FCM e WorkManager).
+    allowed.update({"android.permission." + key for key in (
+        "POST_NOTIFICATIONS", "WAKE_LOCK", "RECEIVE_BOOT_COMPLETED", "FOREGROUND_SERVICE")})
+    allowed.add("com.google.android.c2dm.permission.RECEIVE")
     allowed.add(PACKAGE + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
     require(permissions <= allowed, f"Rever novas permissões: {permissions - allowed}")
     with ZipFile(archive) as bundle:

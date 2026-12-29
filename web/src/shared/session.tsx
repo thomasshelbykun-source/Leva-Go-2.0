@@ -1,3 +1,4 @@
+import { OrderAlerts } from './OrderAlerts';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { api, getToken, setToken, type Api, type AppName } from './api';
@@ -88,7 +89,9 @@ export function SessionProvider({ app, base, children }: { app: AppName; base: s
     refresh,
     setPhotoVersion: version => setMe(current => current && current.id === me?.id ? { ...current, photo_version: version } : current),
   };
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={value}>
+    {me ? <OrderAlerts key={me.id} app={app} user={me.id} client={client}>{children}</OrderAlerts> : children}
+  </Ctx.Provider>;
 }
 
 export function useSession() {

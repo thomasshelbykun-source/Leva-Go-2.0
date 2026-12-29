@@ -8,6 +8,7 @@ export type AppName = 'cliente' | 'estafeta' | 'admin';
 export interface Env {
   DB: Db;
   CRON_SECRET?: string;
+  FCM_SERVICE_ACCOUNT?: string;
   ENVIRONMENT: string; // dev | test | staging | production
   CORS_ORIGINS: string;
   ROUTING_OSRM_URL?: string;

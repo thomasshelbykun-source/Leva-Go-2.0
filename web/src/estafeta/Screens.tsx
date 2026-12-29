@@ -1,3 +1,4 @@
+import { AlertSettings } from '../shared/OrderAlerts';
 import { AccountAvatar } from '../shared/ProfilePhoto';
 import { useAttachments } from '../shared/Attachments';
 import { CourierUpload, requiredDocuments } from '../shared/CourierUpload';
@@ -153,6 +154,7 @@ export function CourierHome() {
             <span className={`badge ${online ? 'badge-ok' : 'badge-muted'}`}>{online ? 'Online' : 'Offline'}</span>
           </div>
         </div>
+        <AlertSettings />
         <Card className={online ? 'online-card on' : 'online-card'}>
           <div className="row-between">
             <div>
@@ -357,11 +359,9 @@ export function Task() {
 
               {(o.status === 'PENDENTE_ATRIBUICAO' || (o.status === 'ATRIBUIDO' && o.mine)) && (
                 <div className="row-between">
-                  {o.status === 'ATRIBUIDO' && (
-                    <Button kind="ghost" onClick={() => setDialog('decline')}>
-                      Recusar
-                    </Button>
-                  )}
+                  <Button kind="ghost" onClick={() => setDialog('decline')}>
+                    Recusar
+                  </Button>
                   <Button busy={a.busy} onClick={() => step(() => api.post(`/courier/orders/${o.id}/accept`))}>
                     Aceitar pedido
                   </Button>
