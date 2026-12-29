@@ -9,14 +9,14 @@
 
 ## Alertas imediatos no Android
 
-- No mesmo projecto Firebase, registar os identificadores que serão compilados. A edição LevaGo 2.0 usa `mz.levago.levago.nova`, a de testes usa `mz.levago.levago.teste` e a original usa `mz.levago.levago`. Activar a API Firebase Cloud Messaging HTTP v1.
-- Guardar o conteúdo do ficheiro de configuração Android `google-services.json` na **variável** de Actions `GOOGLE_SERVICES_JSON`. Deve conter a entrada do pacote escolhido. Voltar a compilar o APK e assinar a edição que será distribuída com o certificado dessa edição. Restringir as chaves de cliente no Google Cloud aos aplicativos e serviços usados.
-- Guardar o JSON da conta de serviço com permissão de envio de mensagens **apenas como segredo** `FCM_SERVICE_ACCOUNT` na API do Pages e no Worker. A publicação automática também aceita esse segredo de Actions. Nunca o colocar na aplicação nem no repositório. O sinal enviado pela Google indica apenas que há encomendas a consultar.
+- A aplicação principal é a **LevaGo 2.0**. No projecto Firebase `leva-go-12345`, basta o registo Android de `mz.levago.levago.nova`. A API de envio restringe as mensagens FCM a esse identificador. Confirmar a activação da [API Firebase Cloud Messaging HTTP v1](https://console.cloud.google.com/apis/library/fcm.googleapis.com?project=leva-go-12345).
+- Colocar o conteúdo completo de `google-services.json` na [variável de Actions](https://github.com/thomasshelbykun-source/Leva-Go-2.0/settings/variables/actions/new) `GOOGLE_SERVICES_JSON`. Para uma compilação local, usar `mobile/google-services.json`, excluído do Git. Restringir a chave de cliente no Google Cloud à aplicação e aos serviços usados. Seguir as [instruções de assinatura da LevaGo 2.0](../mobile/README.md).
+- Para o servidor, usar uma conta de serviço do mesmo projecto com a permissão `cloudmessaging.messages.create`. Guardar o JSON dessa conta apenas no [segredo de Actions](https://github.com/thomasshelbykun-source/Leva-Go-2.0/settings/secrets/actions/new) `FCM_SERVICE_ACCOUNT` para a publicação automática, ou nos segredos do Pages e do Worker na publicação manual. Nunca o enviar por mensagem nem o colocar na aplicação ou no repositório. O sinal do Firebase indica apenas que há encomendas a consultar.
 - O Worker corre a manutenção periódica. No Pages sem Worker, configurar uma tarefa regular que invoque `GET /v1/internal/housekeeping` com o segredo `CRON_SECRET` no cabeçalho de autorização Bearer, para processar agendamentos sem tráfego. Pedidos novos e aceites iniciam o envio logo após a transacção.
 
 ## Verificação antes da distribuição
 
-Usar um ambiente de teste com dados fictícios e sem cobranças reais. O APK deste repositório aponta por defeito para o site de produção, mesmo na edição de teste.
+Usar um ambiente de teste com dados fictícios e sem cobranças reais. O APK deste repositório aponta por defeito para o site de produção, mesmo quando executado no emulador.
 
 - Com o ecrã bloqueado, confirmar que a administração recebe a encomenda pronta para atribuir. Os estafetas devem estar activos, online, disponíveis e com veículo aprovado que suporte o peso. Pedidos agendados entram na fila aberta 30 minutos antes da hora. Atribuições directas são avisadas ao estafeta indicado.
 - Recusar uma oferta aberta num aparelho e aceitar noutro. Só o cliente da encomenda recebe o aviso de aceite. Tocar no aviso abre o pedido. Verificar também o regresso da rede, a troca de conta e a revogação da sessão.

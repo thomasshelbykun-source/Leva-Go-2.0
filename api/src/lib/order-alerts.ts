@@ -92,7 +92,8 @@ export async function deliverAlerts(env: Env) {
           method: 'POST', redirect: 'manual', signal: timeout(),
           headers: { Authorization: 'Bearer ' + auth.token, 'Content-Type': 'application/json' },
           body: JSON.stringify({ message: { token: row.address, data: { event: 'orders' },
-            android: { priority: 'high', ttl: '300s', collapse_key: 'orders' } } }),
+            android: { restricted_package_name: 'mz.levago.levago.nova',
+              priority: 'high', ttl: '300s', collapse_key: 'orders' } } }),
         });
         if (res.status === 404) expired = (await res.text()).includes('UNREGISTERED');
       }

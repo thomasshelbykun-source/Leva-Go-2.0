@@ -7,3 +7,5 @@ pubspec.lock
 # A pasta android/ é gerada no GitHub Actions com «flutter create».
 android/
 ios/
+# A configuração de cliente pode ser usada em privado para compilar a LevaGo 2.0.
+google-services.json

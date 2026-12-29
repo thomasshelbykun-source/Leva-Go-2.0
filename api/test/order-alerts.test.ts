@@ -58,5 +58,7 @@ it('envia Web Push cifrado e sinal FCM sem dados da encomenda, só com transport
   expect(Buffer.from(web.body as Uint8Array).includes('LG-1')).toBe(false);
   const android = fake.mock.calls.find(([url])=>url.endsWith('/messages:send'))![1];
   expect(new Headers(android.headers).get('Authorization')).toBe('Bearer temporary');
-  expect(JSON.parse(String(android.body)).message.data).toEqual({event:'orders'});
+  const message = JSON.parse(String(android.body)).message;
+  expect(message.data).toEqual({event:'orders'});
+  expect(message.android.restricted_package_name).toBe('mz.levago.levago.nova');
 });
