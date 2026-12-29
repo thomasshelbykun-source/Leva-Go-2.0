@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { CourierWallets, TripList } from './CourierWallets';
 import { useSession } from './session';
 import { newIdempotencyKey } from './api';
 import { Badge, Button, Card, ErrorBox, Field, Loaded, Notice, Page, useAction, useLoad } from './ui';
@@ -41,6 +42,8 @@ type WalletData = {
   enabled: boolean;
   version?: number;
   earnings: number;
+  trip_total?: number;
+  link_type?: string;
   queue: Review[];
   entries: Movement[];
   more: boolean;
@@ -54,6 +57,9 @@ type WalletData = {
     admin_withdrawals?: number;
     admin_refunds?: number;
     courier_earnings?: number;
+    trip_earnings?: number;
+    min_fee_bps?: number | null;
+    max_fee_bps?: number | null;
     received: number;
     sent: number;
     pending_in: number;
@@ -68,8 +74,10 @@ type Sync = { resource: Resource; ok: boolean; more: boolean };
 
 export default function Wallet() {
   const { me, app, base } = useSession();
+  const [params] = useSearchParams();
   if (app === 'admin' && !me?.roles.includes('super_admin')) return <Navigate to={base} replace />;
   if (app === 'estafeta' && !me?.roles.includes('courier')) return <Navigate to={base + '/candidatura'} replace />;
+  if (app === 'admin' && params.get('vista') === 'estafetas') return <CourierWallets />;
   return <WalletPage />;
 }
 
@@ -157,6 +165,9 @@ function WalletPage() {
       <Loaded q={{ ...q, data: current, loading: q.loading || (!current && !q.error) }}>
         {(d) => {
           const s = d.summary;
+          const fee = s.min_fee_bps ?? s.fee_bps;
+          const earnings = s.trip_earnings ?? s.courier_earnings ?? 0;
+          const adjustments = (s.courier_earnings ?? 0) - earnings;
           const partial = d.history.length < 3 || d.history.some((h) => !h.completed_at || h.failed_at || h.next_page > 1);
           const noRead = remote && !d.history.some((h) => h.completed_at || h.next_page > 1);
           return (
@@ -186,7 +197,7 @@ function WalletPage() {
                           <dd>{mt(s.gross_sales)}</dd>
                         </div>
                         <div>
-                          <dt>Taxas PaySuite ({(s.fee_bps / 100).toLocaleString('pt-PT')}%)</dt>
+                          <dt>Taxas PaySuite {s.min_fee_bps !== s.max_fee_bps ? '(várias taxas)' : '(' + ((fee ?? 0) / 100).toLocaleString('pt-PT') + '%)'}</dt>
                           <dd>{s.processing_fees ? '−' : ''}{mt(s.processing_fees)}</dd>
                         </div>
                         {!!s.admin_deposits && (
@@ -207,10 +218,14 @@ function WalletPage() {
                             <dd>−{mt(s.admin_refunds)}</dd>
                           </div>
                         )}
-                        {!!s.courier_earnings && (
+                        <div>
+                          <dt>Taxa dos estafetas</dt>
+                          <dd>{earnings ? '−' : ''}{mt(earnings)}</dd>
+                        </div>
+                        {!!adjustments && (
                           <div>
-                            <dt>Ganhos dos estafetas</dt>
-                            <dd>{mt(-s.courier_earnings)}</dd>
+                            <dt>Ajustes dos estafetas</dt>
+                            <dd>{mt(-adjustments)}</dd>
                           </div>
                         )}
                       </dl>
@@ -233,6 +248,12 @@ function WalletPage() {
                   </Button>
                 </div>
               </section>
+              {admin && (
+                <div className="row-between wrap">
+                  <Link className="btn btn-secondary" to="?vista=estafetas">Carteiras dos estafetas</Link>
+                  <Link className="link" to="/admin/comissao">Ajustar taxas</Link>
+                </div>
+              )}
               {!d.ready && (
                 <Notice tone="warn">A PaySuite está desligada. Os movimentos anteriores continuam disponíveis.</Notice>
               )}
@@ -262,6 +283,12 @@ function WalletPage() {
                     Transferir para a carteira
                   </Button>
                 </Card>
+              )}
+              {app === 'estafeta' && (
+                <>
+                  {d.link_type === 'interno' && <Notice>Estafeta interno · as novas viagens não geram comissão.</Notice>}
+                  <TripList key={d.earnings} total={d.trip_total ?? 0} />
+                </>
               )}
               {admin && d.queue.length > 0 && (
                 <Card className="stack">
@@ -326,7 +353,7 @@ function WalletPage() {
               )}
               {admin && !remote && (
                 <small>
-                  O extracto inclui as carteiras individuais. Só os fundos da LevaGo contam para o limite de levantamento.
+                  O extracto mostra as entradas e saídas da plataforma. As carteiras individuais são apresentadas à parte.
                 </small>
               )}
               <ErrorBox error={change.error} />

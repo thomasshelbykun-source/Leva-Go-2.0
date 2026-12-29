@@ -228,8 +228,9 @@ export function customerCanCancel(status: OrderStatus) {
 }
 
 // ------------------------------------------------------------------ Estafetas
-/** Remuneração por entrega: independentes recebem uma percentagem; próprios seguem o contrato. */
-export function courierEarning(linkType: 'proprio' | 'independente', priceCents: number, cfg: { independent_share_bps: number; own_per_delivery_cents: number }) {
+export type CourierLink = 'proprio' | 'independente' | 'interno';
+export function courierEarning(linkType: CourierLink, priceCents: number, cfg: { independent_share_bps: number; own_per_delivery_cents: number }) {
+  if (linkType === 'interno') return 0;
   return linkType === 'independente' ? Math.round((priceCents * cfg.independent_share_bps) / 10_000) : cfg.own_per_delivery_cents;
 }
 

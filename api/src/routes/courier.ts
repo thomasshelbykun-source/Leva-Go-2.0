@@ -3,7 +3,7 @@ import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
 import { all, bad, conflict, files, readUpload, forbidden, getSetting, need, notFound, nowIso, one, parseJson, run, uuid, v, type Env, type Vars } from '../lib/core.js';
 import { sha256 } from '../lib/crypto.js';
-import { ACTIVE_COURIER_STATUSES, courierEarning, fitsBusinessHours, maputoParts, STATUS_LABELS, vehicleCanCarry, type OrderStatus } from '../lib/domain.js';
+import { ACTIVE_COURIER_STATUSES, courierEarning, fitsBusinessHours, maputoParts, STATUS_LABELS, vehicleCanCarry, type CourierLink, type OrderStatus } from '../lib/domain.js';
 import { checkPhotoKeys, custodySettings, custodyStmt, evidenceStmts, EXTERNAL_MATCH, INCIDENT_CATEGORIES, incidentStmt, inspectionStmt, PACKAGING, riskStmt } from '../lib/custody.js';
 import { auditStmt, earningStmt, guardedBatch, loadHours, notifyStmt, requireRole, transition, type OrderRow } from '../lib/services.js';
 
@@ -11,7 +11,7 @@ const r = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 async function courierState(db: Db, userId: string) {
   const [profile, application, vehicles] = await Promise.all([
-    one<{ status: string; link_type: string; is_online: number; rating_avg: number | null; rating_count: number; zone_id: string | null }>(
+    one<{ status: string; link_type: CourierLink; is_online: number; rating_avg: number | null; rating_count: number; zone_id: string | null }>(
       db, 'SELECT * FROM courier_profiles WHERE user_id = ?', userId,
     ),
     one<{ id: string; vehicle_id: string | null; status: string; review_note: string | null; created_at: string }>(
@@ -101,7 +101,7 @@ r.get('/orders/available', async (c) => {
   if (!profile?.is_online) return c.json({ online: false, items: [] });
   const rows = await all<OrderRow & { pickup_snapshot: string; dropoff_snapshot: string; service_type: string; road_distance_m: number | null; created_at: string; scheduled_at: string | null }>(
     c.env.DB,
-    `SELECT id, code, status, assigned_courier_id, service_type, weight_kg, road_distance_m, price_cents, independent_share_bps, payment_method, payment_status, pickup_snapshot, dropoff_snapshot, created_at, scheduled_at, customer_id
+    `SELECT id, code, status, assigned_courier_id, service_type, weight_kg, road_distance_m, price_cents, independent_share_bps, own_pay_cents, payment_method, payment_status, pickup_snapshot, dropoff_snapshot, created_at, scheduled_at, customer_id
        FROM orders
       WHERE (status = 'PENDENTE_ATRIBUICAO' AND (scheduled_at IS NULL OR scheduled_at <= ?)
         AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.order_id=orders.id AND a.courier_id=? AND a.status='declined'))
@@ -124,8 +124,9 @@ r.get('/orders/available', async (c) => {
           road_distance_m: o.road_distance_m, scheduled_at: o.scheduled_at, created_at: o.created_at,
           pickup: { text: pickup.text, lat: pickup.lat, lon: pickup.lon },
           dropoff_area: approx(drop),
-          earning_cents: courierEarning((profile?.link_type as 'proprio' | 'independente') ?? 'independente', o.price_cents, {
-            independent_share_bps: o.independent_share_bps, own_per_delivery_cents: contract.own_per_delivery_cents,
+          internal: profile.link_type === 'interno',
+          earning_cents: courierEarning(profile.link_type, o.price_cents, {
+            independent_share_bps: o.independent_share_bps, own_per_delivery_cents: o.own_pay_cents ?? contract.own_per_delivery_cents,
           }),
         };
       }),
@@ -147,7 +148,7 @@ r.get('/orders/history', async (c) => {
   const u = requireRole(c, 'courier');
   return c.json(await all(
     c.env.DB,
-    `SELECT o.id, o.code, o.status, o.updated_at, l.amount_cents FROM orders o LEFT JOIN earnings_ledger l ON l.order_id = o.id AND l.courier_id = o.assigned_courier_id
+    `SELECT o.id, o.code, o.status, o.updated_at, o.courier_link_type, l.amount_cents FROM orders o LEFT JOIN earnings_ledger l ON l.order_id = o.id AND l.courier_id = o.assigned_courier_id
       WHERE o.assigned_courier_id = ? AND o.status IN ('ENTREGUE','DEVOLVIDO','CANCELADO') ORDER BY o.updated_at DESC LIMIT 50`,
     u.id,
   ));
@@ -204,12 +205,12 @@ r.post('/orders/:id/accept', async (c) => {
   if (o.status === 'PENDENTE_ATRIBUICAO') {
     ok = await transition(c.env.DB, o, 'ACEITE', { id: u.id, role: 'courier' }, {
       requireCourier: null,
-      set: { assigned_courier_id: u.id },
+      set: { assigned_courier_id: u.id, courier_link_type: profile.link_type },
       extra: [c.env.DB.prepare("INSERT INTO assignments (id, order_id, courier_id, status, responded_at) VALUES (?,?,?, 'accepted', ?)").bind(uuid(), o.id, u.id, now)],
     });
   } else if (o.status === 'ATRIBUIDO' && o.assigned_courier_id === u.id) {
     ok = await transition(c.env.DB, o, 'ACEITE', { id: u.id, role: 'courier' }, {
-      requireCourier: u.id,
+      requireCourier: u.id, set: { courier_link_type: profile.link_type },
       extra: [c.env.DB.prepare("UPDATE assignments SET status = 'accepted', responded_at = ? WHERE order_id = ? AND courier_id = ? AND status = 'offered'").bind(now, o.id, u.id)],
     });
   }
@@ -520,7 +521,7 @@ r.get('/earnings', async (c) => {
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   const entries = await all(
     c.env.DB,
-    `SELECT l.id, l.kind, l.amount_cents, l.note, l.created_at, l.payout_id, l.wallet_id, o.code, p.status AS payout_status
+    `SELECT l.id, l.kind, l.amount_cents, l.note, l.created_at, l.payout_id, l.wallet_id, o.code, o.courier_link_type, p.status AS payout_status
        FROM earnings_ledger l LEFT JOIN orders o ON o.id = l.order_id LEFT JOIN payouts p ON p.id = l.payout_id
       WHERE l.courier_id = ? AND l.created_at >= ? ORDER BY l.created_at DESC`,
     u.id, since,

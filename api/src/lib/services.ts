@@ -1,7 +1,7 @@
 import type { Db, Stmt } from './db.js';
 import { all, ApiError, forbidden, getSetting, nowIso, one, parseJson, run, uuid, type AppName, type AuthUser, type Ctx, type Env, type Role } from './core.js';
 import { randomToken, sha256 } from './crypto.js';
-import { canTransition, courierEarning, STATUS_LABELS, type Actor, type HoursRow, type PricingRule, type OrderStatus, type Zone } from './domain.js';
+import { canTransition, courierEarning, type CourierLink, STATUS_LABELS, type Actor, type HoursRow, type PricingRule, type OrderStatus, type Zone } from './domain.js';
 
 // A mesma versão serve para a consulta de preços e para o cálculo do pedido.
 export async function publishedRates(env: Env) {
@@ -108,6 +108,8 @@ export interface OrderRow {
   assigned_courier_id: string | null;
   price_cents: number;
   independent_share_bps: number;
+  courier_link_type?: CourierLink | null;
+  own_pay_cents?: number | null;
   payment_method: string;
   payment_status: string;
   weight_kg: number;
@@ -145,6 +147,11 @@ export async function transition(
   const cols = Object.keys(set);
   const where = ['id = ?', 'status = ?'];
   const whereParams: unknown[] = [order.id, order.status];
+  if (to === 'ACEITE' && actor.role === 'courier') {
+    // Uma ficha alterada entre a consulta e o aceite exige uma nova leitura da oferta.
+    where.push("EXISTS (SELECT 1 FROM courier_profiles WHERE user_id=? AND link_type=? AND status='active' AND is_online=1 FOR SHARE)");
+    whereParams.push(actor.id!, String(set.courier_link_type));
+  }
   if (opts.requireCourier !== undefined) {
     where.push(opts.requireCourier === null ? 'assigned_courier_id IS NULL' : 'assigned_courier_id = ?');
     if (opts.requireCourier !== null) whereParams.push(opts.requireCourier);
@@ -169,14 +176,16 @@ export async function guardedBatch(db: Db, first: Stmt, rest: Stmt[]): Promise<b
 
 /** Créditos ao estafeta quando a entrega é concluída (idempotente pela chave única do livro). */
 export async function earningStmt(db: Db, courierId: string, order: OrderRow) {
-  const prof = await one<{ link_type: 'proprio' | 'independente' }>(db, 'SELECT link_type FROM courier_profiles WHERE user_id = ?', courierId);
+  const link = order.courier_link_type ?? (await one<{ link_type: CourierLink }>(
+    db, 'SELECT link_type FROM courier_profiles WHERE user_id = ?', courierId))?.link_type;
+  if (!link) throw new Error('Vínculo do estafeta em falta.');
   const contract = await getSetting(db, 'courier_pay', { own_per_delivery_cents: 0 });
-  const amount = courierEarning(prof?.link_type ?? 'independente', order.price_cents, {
-    independent_share_bps: order.independent_share_bps, own_per_delivery_cents: contract.own_per_delivery_cents,
+  const amount = courierEarning(link, order.price_cents, {
+    independent_share_bps: order.independent_share_bps, own_per_delivery_cents: order.own_pay_cents ?? contract.own_per_delivery_cents,
   });
   return db
     .prepare("INSERT INTO earnings_ledger (id, courier_id, order_id, kind, amount_cents, note) VALUES (?,?,?,'entrega',?,?) ON CONFLICT DO NOTHING")
-    .bind(uuid(), courierId, order.id, amount, prof?.link_type === 'proprio' ? 'Estafeta próprio: remuneração por contrato' : 'Entrega concluída');
+    .bind(uuid(), courierId, order.id, amount, link === 'interno' ? 'Estafeta interno sem comissão' : link === 'proprio' ? 'Estafeta próprio: remuneração por contrato' : 'Entrega concluída');
 }
 
 export function envFlags(env: Env) {

@@ -396,11 +396,18 @@ async function main() {
       !(await api('GET','/courier/orders/available',{token:winner.token})).data.items.some(o=>o.id===o3.data.id) &&
       (await alerts(loser.token)).some(a=>a.path.endsWith(o3.data.id)), 'recusar uma oferta aberta não a retira aos outros estafetas');
     console.log('Atribuição manual pelo Admin');
+    const changeLink = (who,previous,link_type,token=adminToken) =>
+      api('POST','/admin/couriers/'+who.user.id+'/link',{token,body:{previous,link_type}});
+    ok((await changeLink(loser,'independente','interno',admin2Token)).status===403,'o ADM comum não pode alterar o vínculo');
+    ok((await changeLink(loser,'independente','interno')).status===200 &&
+       (await changeLink(loser,'independente','proprio')).status===409,'a alteração individual rejeita uma ficha antiga');
     const busy = await api('POST', `/admin/orders/${o3.data.id}/assign`, { token: adminToken, body: { courier_id: loser.user.id, reason: 'Mais próximo' } });
     ok(busy.status === 200, 'admin atribui pedido a estafeta elegível');
     ok((await alerts(loser.token)).some(a=>a.path.endsWith(o3.data.id) && a.body.includes('atribuída')) &&
       !(await alerts(adminToken)).some(a=>a.path.endsWith(o3.data.id)), 'atribuição directa alerta apenas o destinatário');
     const offered = await api('GET', '/courier/orders/available', { token: loser.token });
+    ok((await changeLink(loser,'interno','independente')).status===409,'a tarefa atribuída protege o vínculo em vigor');
+    ok(offered.data.items.some((x) => x.id === o3.data.id && x.internal && x.earning_cents===0),'o interno vê a oferta sem comissão');
     ok(offered.data.items.some((x) => x.id === o3.data.id && x.offered_to_me), 'estafeta vê a tarefa atribuída');
     const audit = await api('GET', '/admin/audit?entity=order', { token: adminToken });
     ok(audit.data.some((a) => a.action === 'order.assign' && a.reason === 'Mais próximo'), 'acção administrativa auditada com motivo');
@@ -408,6 +415,22 @@ async function main() {
     console.log('Relatórios');
     const dash = await api('GET', '/admin/dashboard', { token: adminToken });
     ok(dash.data.orders.total >= 3 && dash.data.orders.delivered === 1, 'dashboard com totais reais');
+    const internalStep = (step,body={}) => api('POST', '/courier/orders/'+o3.data.id+'/'+step, {token:loser.token,body});
+    const beforeTrip = (await api('GET','/wallet',{token:adminToken})).data.summary.available;
+    ok((await internalStep('accept')).status===200,'interno aceita a viagem atribuída');
+    const collect = await internalStep('pickup',{...insp,seal_code:'INTERNO-02',pickup_code:o3.data.pickup_code,
+      photo_keys:[await photo(loser.token)],measured_weight_kg:1});
+    ok(collect.status===200 && (await internalStep('start')).status===200,'interno recolhe e inicia o transporte');
+    const deliveredInternal = await internalStep('deliver',{code:o3.data.delivery_code,packaging_condition:'intacta',
+      recipient_verdict:'sem_anomalias',seal_code:'INTERNO-02'});
+    const personalTrips = await api('GET','/wallet/trips',{token:loser.token});
+    const trail = personalTrips.data.entries.find(row=>row.code===o3.data.code);
+    ok(deliveredInternal.status===200 && trail?.amount_cents===0 && trail.courier_link_type==='interno' &&
+      (await api('GET','/wallet',{token:adminToken})).data.summary.available===beforeTrip,
+      'viagem interna concluída gera histórico sem retirar comissão à plataforma');
+    ok((await changeLink(loser,'interno','independente')).status===200 &&
+      (await api('GET','/wallet/trips',{token:loser.token})).data.entries.find(row=>row.id===trail?.id)?.courier_link_type==='interno',
+      'uma mudança posterior não reescreve o histórico de viagens');
     const csv = await fetch(`${BASE}/admin/orders/export.csv`, { headers: { authorization: `Bearer ${adminToken}` } });
     ok(csv.headers.get('content-type')?.startsWith('text/csv') && (await csv.text()).includes(o1.data.code), 'exportação CSV');
 

@@ -7,7 +7,7 @@ import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
 import { isSandboxRuntime, roadRoute } from '../lib/adapters.js';
 import { all, bad, conflict, files, forbidden, getSetting, need, normalizePhone, notFound, nowIso, one, parseJson, run, uuid, v, type AuthUser, type Ctx, type Env, type Vars } from '../lib/core.js';
-import { checkRoadDistance, pointInPolygon, priceFor, STATUS_LABELS, vehicleCanCarry, type LonLat, type OrderStatus, type PricingRule } from '../lib/domain.js';
+import { checkRoadDistance, pointInPolygon, priceFor, STATUS_LABELS, vehicleCanCarry, type CourierLink, type LonLat, type OrderStatus, type PricingRule } from '../lib/domain.js';
 import { custodyStmt, MAX_PHOTOS } from '../lib/custody.js';
 import { applyPaymentEvent } from './payments.js';
 import { actorRole, auditStmt, guardedBatch, publishedRates, notifyStmt, requireRole, transition, type OrderRow } from '../lib/services.js';
@@ -182,6 +182,28 @@ r.post('/couriers', async (c) => {
     if ((e as {code?: string}).code === '23505') throw conflict('conta_em_uso', 'O telemóvel ou e-mail já consta de outra conta.');
     throw e;
   }
+});
+
+// A remuneração passada pertence à viagem. O vínculo só muda sem tarefas em curso.
+r.post('/couriers/:userId/link', async (c) => {
+  const actor = admin(c);
+  const id = c.req.param('userId');
+  if (!actor.roles.includes('super_admin') || actor.id === id) throw forbidden();
+  const link = v.oneOf('independente', 'proprio', 'interno');
+  const b = need<{ previous: CourierLink; link_type: CourierLink }>(await c.req.json(), {
+    previous: link, link_type: link,
+  });
+  if (b.previous === b.link_type) throw bad('vinculo', 'Escolha um vínculo diferente.');
+  const db = c.env.DB;
+  const saved = await guardedBatch(db, db.prepare(`UPDATE courier_profiles SET link_type=?, updated_at=now_iso()
+    WHERE user_id=? AND link_type=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND status<>'deleted')
+      AND NOT EXISTS (SELECT 1 FROM orders WHERE assigned_courier_id=? AND status NOT IN ('ENTREGUE','DEVOLVIDO','CANCELADO'))`)
+    .bind(b.link_type, id, b.previous, id, id), [
+    db.prepare("UPDATE courier_applications SET link_type=? WHERE user_id=? AND status='pending'").bind(b.link_type, id),
+    auditStmt(db, who(actor), 'courier.link', 'courier_profile', id, null, { link_type: b.previous }, { link_type: b.link_type }),
+  ]);
+  if (!saved) throw conflict('vinculo_indisponivel', 'Confirme que não há tarefas em curso e actualize a ficha antes de alterar o vínculo.');
+  return c.json({ link_type: b.link_type });
 });
 
 r.post('/couriers/:userId/documents', async (c) => {
@@ -1032,32 +1054,52 @@ r.put('/settings/paysuite', async (c) => {
   return c.json(paySuiteAdminStatus(await paySuiteConfig(c.env, version)));
 });
 
+r.put('/receipt-fee', async (c) => {
+  const actor = admin(c);
+  if (!actor.roles.includes('super_admin')) throw forbidden();
+  const b = need<{ fee_bps: number; version: number }>(await c.req.json(), {
+    fee_bps: v.int(0, 10000), version: v.int(1, 2147483647),
+  });
+  const db = c.env.DB;
+  const old = await one(db, 'SELECT fee_bps FROM wallet_receipt_rate WHERE singleton AND version=?', b.version);
+  const saved = old && await guardedBatch(db,
+    db.prepare('UPDATE wallet_receipt_rate SET fee_bps=?,version=version+1 WHERE singleton AND version=?')
+      .bind(b.fee_bps, b.version),
+    [auditStmt(db, who(actor), 'wallet.receipt_fee', 'wallet', 'admin', null, old, {fee_bps:b.fee_bps})]);
+  if (!saved) throw conflict('taxa_alterada', 'A taxa mudou. Actualize a página antes de guardar.');
+  return c.json({fee_bps:b.fee_bps, fee_version:b.version+1});
+});
+
 r.get('/commission', async (c) => {
   admin(c);
-  const setting = await one(c.env.DB, `SELECT 10000 - independent_courier_share_bps() AS platform_bps, version
-      FROM system_settings WHERE key = 'courier_pay'`);
+  const setting = await one(c.env.DB, `SELECT 10000 - independent_courier_share_bps() AS platform_bps, s.version,
+      own_courier_amount() AS own_per_delivery_cents, r.fee_bps, r.version AS fee_version
+      FROM system_settings s CROSS JOIN wallet_receipt_rate r WHERE s.key = 'courier_pay'`);
   if (!setting) throw notFound('Definição de comissão indisponível.');
   return c.json(setting);
 });
 
 r.put('/commission', async (c) => {
   const u = admin(c);
-  const b = need<{ platform_bps: number; version: number; reason?: string }>(await c.req.json(), {
+  const b = need<{ platform_bps: number; version: number; own_per_delivery_cents?: number; reason?: string }>(await c.req.json(), {
     platform_bps: v.int(0, 10000), version: v.int(1, 2147483647), ...reasonRule,
+    own_per_delivery_cents: x => x === undefined ? null : v.int(0, 2147483647)(x),
   });
-  const before = await one<{ platform_bps: number }>(c.env.DB,
-    "SELECT 10000 - independent_courier_share_bps() AS platform_bps FROM system_settings WHERE key='courier_pay' AND version=?", b.version);
+  const before = await one<{ platform_bps: number; own_per_delivery_cents: number }>(c.env.DB,
+    "SELECT 10000 - independent_courier_share_bps() AS platform_bps, own_courier_amount() AS own_per_delivery_cents FROM system_settings WHERE key='courier_pay' AND version=?", b.version);
   const stale = () => conflict('comissao_alterada', 'A comissão foi alterada. Actualize a página antes de guardar.');
   if (!before) throw stale();
+  const own = b.own_per_delivery_cents ?? before.own_per_delivery_cents;
   const update = c.env.DB.prepare(`UPDATE system_settings
-    SET value = jsonb_set(value::jsonb, '{independent_share_bps}', to_jsonb(?::integer))::text,
+    SET value = jsonb_set(jsonb_set(value::jsonb, '{independent_share_bps}', to_jsonb(?::integer)),
+        '{own_per_delivery_cents}',to_jsonb(?::integer))::text,
         version = version + 1, updated_by = ?, updated_at = ?
-    WHERE key = 'courier_pay' AND version = ?`).bind(10000 - b.platform_bps, u.id, nowIso(), b.version);
+    WHERE key = 'courier_pay' AND version = ?`).bind(10000 - b.platform_bps, own, u.id, nowIso(), b.version);
   const ok = await guardedBatch(c.env.DB, update, [
-    auditStmt(c.env.DB, who(u), 'commission.update', 'system_setting', 'courier_pay', b.reason, before, { platform_bps: b.platform_bps }),
+    auditStmt(c.env.DB, who(u), 'commission.update', 'system_setting', 'courier_pay', b.reason, before, { platform_bps: b.platform_bps, own_per_delivery_cents: own }),
   ]);
   if (!ok) throw stale();
-  return c.json({ platform_bps: b.platform_bps, version: b.version + 1 });
+  return c.json({ platform_bps: b.platform_bps, own_per_delivery_cents: own, version: b.version + 1 });
 });
 
 const EDITABLE_SETTINGS = ['company', 'limits', 'payments', 'courier_pay', 'scheduling', 'service_types', 'app', 'plans', 'custody'];

@@ -9,6 +9,12 @@ export async function testCourierRegistration({api, adminToken, admin2Token, cli
   ok((await submit(account, cli.token)).status===403, 'cliente não regista estafetas pelo painel');
   ok((await submit({...account, consent:false})).status===400, 'registo assistido requer consentimento');
   ok((await submit({...account, vehicle_kind:'motorizada'})).status===400, 'dados de veículo inválidos não criam conta');
+  const internal = {...account,link_type:'interno'};
+  ok((await submit(internal)).status===403 && (await api('POST','/courier/apply',{token:cli.token,body:internal})).status===403,
+    'o vínculo interno está reservado ao super administrador');
+  const internalAccount=await submit({...internal,phone:'846543298'},adminToken);
+  ok(internalAccount.status===201 && (await api('GET','/admin/couriers/'+internalAccount.data.user_id,{token:adminToken})).data.profile.link_type==='interno',
+    'o super administrador pode registar um interno ainda sujeito a aprovação');
   const created = await submit(account);
   ok(created.status===201 && created.data.status==='pending' && !created.data.token, 'ADM regista conta e candidatura sem receber sessão do estafeta');
   const { user_id, application_id, vehicle_id } = created.data;

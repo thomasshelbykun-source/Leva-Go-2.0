@@ -42,6 +42,12 @@ export async function testLiveIsolation(dbUrl, customer, order, plan) {
       SELECT 'fee-'||i,$1,'paysuite',109,'','fee-'||i,status
       FROM (VALUES (1,'succeeded'),(2,'succeeded'),(3,'pending'),(4,'failed')) AS samples(i,status)`, [customer]);
     assert.deepEqual(await totals(), { fee_bps: 600, gross_sales: 30218, processing_fees: 1814, available: 28404 });
+    await sql('UPDATE wallet_receipt_rate SET fee_bps=500');
+    assert.equal(await limit(),28404);
+    await sql(`INSERT INTO payment_intents(id,customer_id,provider,amount_cents,msisdn,idempotency_key,status)
+      VALUES ('season',$1,'paysuite',10000,'','season','succeeded')`, [customer]);
+    assert.deepEqual(await totals(), { fee_bps: 500, gross_sales: 40218, processing_fees: 2314, available: 37904 });
+    assert.equal(await limit(),37904);
     await sql('ROLLBACK TO SAVEPOINT fees');
     console.log('  ✓ Taxa por pagamento confirmado e reserva limitada ao líquido');
 

@@ -229,6 +229,10 @@ export async function testarEcras(ctx) {
       ok((await page.getByRole('button',{name:'Extracto PaySuite'}).count()===1)===main,'extracto global isolado em '+app);
       ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'carteira cabe no telemóvel em '+app);
       if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'wallet-'+app+'.png'),fullPage:true});
+      if (app==='estafeta') {
+        await page.getByRole('heading',{name:'Ganhos por viagem'}).waitFor({timeout:5000});
+        ok((await page.locator('.trip-row').count())>0,'estafeta vê os ganhos por viagem na sua carteira');
+      }
       await page.getByLabel('Filtrar movimentos').selectOption('failed');
       await page.getByLabel('Filtrar movimentos').selectOption('all');
       await page.getByRole('heading',{name:'Movimentos',exact:true}).waitFor({timeout:5000});
@@ -236,6 +240,15 @@ export async function testarEcras(ctx) {
         ok((await page.getByText('Entradas menos saídas confirmadas').count())===1,'a carteira principal abre no extracto da PaySuite');
         await page.getByRole('button',{name:'LevaGo',exact:true}).click();
         await page.getByText('Limite de levantamento da LevaGo',{exact:true}).waitFor({timeout:5000});
+        await page.getByRole('link',{name:'Carteiras dos estafetas'}).click();
+        await page.getByLabel('Pesquisar estafeta').fill(winner.user.name);
+        await page.getByRole('button',{name:'Ver viagens'}).first().click();
+        await page.locator('.trip-row').first().waitFor({timeout:5000});
+        ok(await page.getByRole('button',{name:'Levantar',exact:true}).count()===0 &&
+           await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'ADM vê as viagens sem poder levantar da conta individual');
+        if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'carteiras-secundarias.png')});
+        await page.getByRole('link',{name:'Voltar à carteira principal'}).click();
+        await page.getByRole('button',{name:'LevaGo',exact:true}).click();
         await page.setViewportSize({width:1330,height:900});
         if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'wallet-desktop.png')});
       }
@@ -246,10 +259,11 @@ export async function testarEcras(ctx) {
       if (main) {
         await page.setViewportSize({width:360,height:800});
         Object.assign(snapshot.summary,{gross_sales:30000,fee_bps:600,processing_fees:1800,available:28200,
-          admin_deposits:0,admin_withdrawals:0,admin_refunds:0,courier_earnings:0});
+          admin_deposits:0,admin_withdrawals:0,admin_refunds:0,courier_earnings:0,trip_earnings:0,min_fee_bps:600,max_fee_bps:600});
       }
       await context.route('**/v1/wallet**',async route=>{
         const request=route.request();
+        if (request.url().includes('/wallet/trips')) return route.continue();
         if (request.method()==='GET') {
           return route.fulfill({json:{...snapshot,ready:true,enabled:true}});
         }
@@ -267,7 +281,7 @@ export async function testarEcras(ctx) {
         const card=page.locator('.wallet-head');
         await card.getByText('282,00 MT',{exact:true}).waitFor({timeout:5000});
         const contents=await card.innerText();
-        ok(['Entradas brutas','300,00 MT','Taxas PaySuite (6%)','−18,00 MT','Disponível para levantamento'].every(t=>contents.includes(t)),
+        ok(['Entradas brutas','300,00 MT','Taxas PaySuite (6%)','−18,00 MT','Taxa dos estafetas','Disponível para levantamento'].every(t=>contents.includes(t)),
           'carteira principal mostra entradas, taxas e disponível');
         ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'resumo do ADM cabe no telemóvel');
         if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'fees-preview.png')});
@@ -281,6 +295,14 @@ export async function testarEcras(ctx) {
       ok(accepted===1,'depósito aceita centavos e abre directamente um único checkout simulado em '+app);
       await context.unrouteAll({behavior:'wait'});
       ok(!errors.length,'carteira sem erros em '+app);
+      await context.close();
+    }
+    {
+      const {page,context}=await open('admin','/admin/estafetas',adminToken,{viewport:{width:360,height:800}});
+      await page.getByRole('tab',{name:'Internos'}).click();
+      await page.getByRole('link',{name:'Registar interno'}).click();
+      ok(await page.locator('[name=link_type]').inputValue()==='interno','o registo interno já abre sem comissão');
+      if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'interno.png'),fullPage:true});
       await context.close();
     }
     console.log('Registo assistido e aprovação de estafetas no telemóvel');
@@ -770,12 +792,20 @@ export async function testarEcras(ctx) {
       const field = page.getByLabel('Percentagem da LevaGo (%)', { exact: true });
       await field.fill('18,75');
       ok(await page.getByText('81,25 MT', { exact: true }).isVisible(), 'pré-visualização da repartição em meticais');
+      const receipt = page.getByLabel('Taxa de recebimento (%)', { exact: true });
+      await receipt.fill('5,25');
       await page.getByRole('button', { name: 'Guardar comissão' }).click();
       ok(await page.getByRole('dialog').locator('textarea').count() === 0, 'confirmação sem motivo para comissão');
       await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
       await page.getByRole('heading', { name: /Comissão em vigor.*18,75%/ }).waitFor();
+      ok(await receipt.inputValue() === '5,25', 'guardar a comissão preserva a simulação da taxa PaySuite');
       await page.reload();
       ok(await field.inputValue() === '18,75', 'percentagem guardada continua visível ao reabrir');
+      await page.getByLabel('Vínculo do estafeta').selectOption('interno');
+      ok(await page.getByText('94,00 MT',{exact:true}).isVisible(),'interno com 6% da PaySuite deixa 94 MT numa viagem de 100 MT');
+      await page.getByLabel('Taxa de recebimento (%)',{exact:true}).fill('5');
+      ok(await page.getByText('95,00 MT',{exact:true}).isVisible(),'simulação da taxa de recebimento sem a guardar');
+      if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'taxas-adm.png'),fullPage:true});
       await field.fill('100,01');
       ok(await page.getByRole('button', { name: 'Guardar comissão' }).isDisabled(), 'painel bloqueia percentagens acima de 100%');
       await context.close();
