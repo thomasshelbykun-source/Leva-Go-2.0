@@ -137,6 +137,13 @@ export async function testarWallet({ ok, api, BASE, adminToken, admin2Token, cli
   );
   await post(adminToken, 'sync', { resources: ['payments'] });
   const remote = (await get(adminToken, '?view=paysuite')).data;
+  const local = (await get(adminToken)).data.summary;
+  ok(
+    local.fee_bps === 600 && local.admin_deposits === 50000 &&
+      ['gross_sales', 'processing_fees', 'available'].every((key) => Number.isInteger(local[key]) && local[key] === remote.summary[key]) &&
+      !('gross_sales' in (await get(cli.token)).data.summary) && !('processing_fees' in (await get(winner.token)).data.summary),
+    'o limite e as taxas são locais nos dois extractos e exclusivos do ADM'
+  );
   ok(
     remote.summary.received === 250000 &&
       remote.summary.sent === 7600 &&

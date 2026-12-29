@@ -47,6 +47,13 @@ type WalletData = {
   history: { resource: Resource; completed_at: string | null; failed_at: string | null; next_page: number }[];
   summary: {
     available: number;
+    fee_bps?: number;
+    gross_sales?: number;
+    processing_fees?: number;
+    admin_deposits?: number;
+    admin_withdrawals?: number;
+    admin_refunds?: number;
+    courier_earnings?: number;
     received: number;
     sent: number;
     pending_in: number;
@@ -167,31 +174,56 @@ function WalletPage() {
               {d.mode === 'sandbox' && <Notice>Sandbox · Simulação sem dinheiro real</Notice>}
               {admin && d.mode === 'live' && <div><Badge tone="ok">LevaGo · Modo Live</Badge></div>}
               <section className="wallet-head">
-                {remote ? (
-                  <div>
-                    <span>
-                      <Icon name="wallet" size={20} /> Entradas menos saídas confirmadas
-                    </span>
-                    <strong>{noRead ? 'Sem leitura' : mt(s.received - s.sent)}</strong>
-                    <small>
-                      {partial ? 'Leitura parcial da PaySuite. ' : ''}Valores antes das taxas. Consulte o saldo oficial na
-                      PaySuite.
-                    </small>
-                    <small>Limite da LevaGo para levantar · {mt(Math.max(0, s.available))}</small>
-                  </div>
-                ) : (
-                  <div>
-                    <span>
-                      <Icon name="wallet" size={20} /> {admin ? 'Limite de levantamento da LevaGo' : 'Saldo disponível'}
-                    </span>
-                    <strong>{mt(Math.max(0, s.available))}</strong>
-                    <small>
-                      {admin
-                        ? 'Exclui fundos pessoais, ganhos dos estafetas e valores reservados.'
-                        : 'Os levantamentos pendentes já estão reservados.'}
-                    </small>
-                  </div>
-                )}
+                <div>
+                  <span>
+                    <Icon name="wallet" size={20} /> {admin ? 'Limite de levantamento da LevaGo' : 'Saldo disponível'}
+                  </span>
+                  {admin && s.fee_bps != null && (
+                    <>
+                      <dl className="wallet-breakdown">
+                        <div>
+                          <dt>Entradas brutas</dt>
+                          <dd>{mt(s.gross_sales)}</dd>
+                        </div>
+                        <div>
+                          <dt>Taxas PaySuite ({(s.fee_bps / 100).toLocaleString('pt-PT')}%)</dt>
+                          <dd>{s.processing_fees ? '−' : ''}{mt(s.processing_fees)}</dd>
+                        </div>
+                        {!!s.admin_deposits && (
+                          <div>
+                            <dt>Depósitos da LevaGo</dt>
+                            <dd>+{mt(s.admin_deposits)}</dd>
+                          </div>
+                        )}
+                        {!!s.admin_withdrawals && (
+                          <div>
+                            <dt>Levantamentos e reservas</dt>
+                            <dd>−{mt(s.admin_withdrawals)}</dd>
+                          </div>
+                        )}
+                        {!!s.admin_refunds && (
+                          <div>
+                            <dt>Reembolsos, incluindo pendentes</dt>
+                            <dd>−{mt(s.admin_refunds)}</dd>
+                          </div>
+                        )}
+                        {!!s.courier_earnings && (
+                          <div>
+                            <dt>Ganhos dos estafetas</dt>
+                            <dd>{mt(-s.courier_earnings)}</dd>
+                          </div>
+                        )}
+                      </dl>
+                      <small>Disponível para levantamento</small>
+                    </>
+                  )}
+                  <strong>{mt(Math.max(0, s.available))}</strong>
+                  <small>
+                    {admin
+                      ? 'Taxa estimada sobre pagamentos confirmados de encomendas e pacotes. Uma eventual taxa de levantamento pode reduzir o valor a receber.'
+                      : 'Os levantamentos pendentes já estão reservados.'}
+                  </small>
+                </div>
                 <div className="wallet-actions">
                   <Button disabled={!d.enabled} onClick={() => open('deposit')}>
                     Depositar
@@ -267,9 +299,13 @@ function WalletPage() {
                       Sincronizar
                     </Button>
                   </div>
+                  <div className="row-between wrap">
+                    <span>Entradas menos saídas confirmadas</span>
+                    <strong>{noRead ? 'Sem leitura' : mt(s.received - s.sent)}</strong>
+                  </div>
                   <p>
-                    O extracto inclui os movimentos que a PaySuite mostra a esta chave, mesmo que sejam de outras aplicações
-                    da conta. Só os fundos próprios da LevaGo contam para o limite de levantamento.
+                    {partial ? 'Leitura parcial da PaySuite. ' : ''}Este extracto mostra valores antes das taxas e pode
+                    incluir outras aplicações da conta. Consulte o saldo oficial na PaySuite.
                   </p>
                   <div className="wallet-timestamps">
                     {(Object.keys(resources) as Resource[]).map((k) => {
@@ -290,8 +326,7 @@ function WalletPage() {
               )}
               {admin && !remote && (
                 <small>
-                  O extracto LevaGo reúne os movimentos da plataforma e das carteiras individuais. O limite acima é calculado
-                  antes das taxas do prestador.
+                  O extracto inclui as carteiras individuais. Só os fundos da LevaGo contam para o limite de levantamento.
                 </small>
               )}
               <ErrorBox error={change.error} />

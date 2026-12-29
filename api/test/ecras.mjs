@@ -243,6 +243,11 @@ export async function testarEcras(ctx) {
       const checkout='https://paysuite.tech/checkout/teste-carteira';
       let accepted=0;
       const snapshot=(await api('GET','/wallet',{token:tokens[app]})).data;
+      if (main) {
+        await page.setViewportSize({width:360,height:800});
+        Object.assign(snapshot.summary,{gross_sales:30000,fee_bps:600,processing_fees:1800,available:28200,
+          admin_deposits:0,admin_withdrawals:0,admin_refunds:0,courier_earnings:0});
+      }
       await context.route('**/v1/wallet**',async route=>{
         const request=route.request();
         if (request.method()==='GET') {
@@ -258,6 +263,15 @@ export async function testarEcras(ctx) {
       });
       await context.route(checkout,route=>route.fulfill({contentType:'text/html',body:'<main>Checkout da carteira</main>'}));
       await page.reload({waitUntil:'networkidle'});
+      if (main) {
+        const card=page.locator('.wallet-head');
+        await card.getByText('282,00 MT',{exact:true}).waitFor({timeout:5000});
+        const contents=await card.innerText();
+        ok(['Entradas brutas','300,00 MT','Taxas PaySuite (6%)','−18,00 MT','Disponível para levantamento'].every(t=>contents.includes(t)),
+          'carteira principal mostra entradas, taxas e disponível');
+        ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'resumo do ADM cabe no telemóvel');
+        if (process.env.E2E_SHOTS) await page.screenshot({path:join(process.env.E2E_SHOTS,'fees-preview.png')});
+      }
       await page.getByRole('button',{name:'Depositar',exact:true}).click({timeout:5000});
       await page.getByPlaceholder('0,00').fill('25,30');
       const dialog=page.getByRole('dialog');
