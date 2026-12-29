@@ -6,7 +6,7 @@ import { CATEGORIES, DOCS, dateTime, lbl, km, mt, PAY_METHOD, SERVICE, STATUS_LA
 import { Icon } from '../shared/brand';
 import { MapView } from '../shared/map';
 import { useSession } from '../shared/session';
-import { Badge, Button, Card, Confirm, ErrorBox, Field, KV, Loaded, Notice, Page, StatusBadge, Timeline, useLoad } from '../shared/ui';
+import { Badge, Button, Card, Confirm, ErrorBox, Field, KV, Loaded, Notice, Page, StatusBadge, Tabs, Timeline, useLoad } from '../shared/ui';
 import { CourierDocuments, type CourierDocument } from './CourierDocuments';
 import { Bars, download, Stat, Table } from './common';
 
@@ -206,25 +206,31 @@ export function CustomerDetail() {
 
 // ------------------------------------------------------------------ 04 Estafetas
 export function Couriers() {
-  const { api } = useSession();
+  const { api, me } = useSession();
+  const [group, setGroup] = useState<'all' | 'interno'>('all');
   const q = useLoad(() => api.get('/admin/couriers'), []);
   return (
     <Page title="Estafetas" wide actions={<Link className="btn btn-primary" to="/admin/estafetas/novo">Registar estafeta</Link>}>
       <Loaded q={q}>
         {(d) => (
           <div className="stack">
+            <div className="row-between wrap">
+              <Tabs value={group} onChange={setGroup} options={[[ 'all', 'Todos' ], ['interno', 'Internos']]} />
+              {me?.roles.includes('super_admin') && <Link className="btn btn-secondary" to="/admin/estafetas/novo?vinculo=interno">Registar interno</Link>}
+            </div>
+            {group === 'interno' && <Notice>Os internos podem aceitar e concluir viagens sem comissão. Para mudar um estafeta existente, abre a ficha em Todos.</Notice>}
             <Card>
               <h3>Candidaturas</h3>
               <Table
                 head={['Nome', 'Telemóvel', 'Vínculo', 'Estado', 'Data', '']}
-                rows={d.applications.map((a: any) => [a.name, a.phone, lbl(a.link_type), <Badge tone={a.status === 'pending' ? 'warn' : a.status === 'approved' ? 'ok' : 'bad'}>{lbl(a.status)}</Badge>, dateTime(a.created_at), <Link to={`/admin/estafetas/${a.user_id}`}>Rever</Link>])}
+                rows={d.applications.filter((a: any) => group === 'all' || (a.link_type === group && a.status === 'pending')).map((a: any) => [a.name, a.phone, lbl(a.link_type), <Badge tone={a.status === 'pending' ? 'warn' : a.status === 'approved' ? 'ok' : 'bad'}>{lbl(a.status)}</Badge>, dateTime(a.created_at), <Link to={`/admin/estafetas/${a.user_id}`}>Rever</Link>])}
               />
             </Card>
             <Card>
               <h3>Frota</h3>
               <Table
                 head={['Nome', 'Vínculo', 'Estado', 'Online', 'Veículo', 'Entregas', 'Avaliação', '']}
-                rows={d.couriers.map((c: any) => [
+                rows={d.couriers.filter((c: any) => group === 'all' || c.link_type === group).map((c: any) => [
                   c.name, lbl(c.link_type), lbl(c.status), c.is_online ? <Badge tone="ok">Online</Badge> : '—',
                   <>{c.vehicle ?? (c.vehicle_pending ? null : 'Sem veículo aprovado')} {c.vehicle_pending && <Badge tone="warn">Veículo em revisão</Badge>}</>,
                   c.delivered,
@@ -254,6 +260,7 @@ export function CourierDetail() {
   const [dlg, setDlg] = useState<Dlg>(null);
   const [num, setNum] = useState('');
   const [zone, setZone] = useState('');
+  const [newLink, setNewLink] = useState('');
   return (
     <Page title={q.data?.applications.some((app: any) => app.status === 'pending') ? 'Rever candidatura' : 'Estafeta'} back="/admin/estafetas" wide>
       <Loaded q={q}>
@@ -358,6 +365,23 @@ export function CourierDetail() {
                   ]}
                 />
                 <div className="row-end wrap">
+                  {superAdmin && !own && d.profile && d.user.status !== 'deleted' && (
+                    <div className="stack" style={{width:'100%'}}>
+                      <Field label="Alterar vínculo">
+                        <select value={newLink || d.profile.link_type} onChange={e => setNewLink(e.target.value)}>
+                          <option value="independente">Independente · por comissão</option>
+                          <option value="proprio">Próprio · por contrato</option>
+                          <option value="interno">Interno · sem comissão</option>
+                        </select>
+                      </Field>
+                      <Button kind="secondary" disabled={!newLink || newLink === d.profile.link_type}
+                        onClick={() => setDlg({title: 'Confirmar alteração de vínculo',
+                          text: d.user.name + ' passa a ' + lbl(newLink) + '. Os ganhos anteriores ficam intactos. Termine as tarefas em curso antes de alterar.',
+                          path: '/admin/couriers/' + id + '/link', body: {previous:d.profile.link_type, link_type:newLink}})}>
+                        Guardar vínculo
+                      </Button>
+                    </div>
+                  )}
                   {d.profile?.status === 'active' && <Button kind="danger" onClick={() => setDlg({ title: 'Suspender estafeta', path: `/admin/couriers/${id}/status`, body: { status: 'suspended' }, danger: true })}>Suspender</Button>}
                   {d.profile?.status === 'suspended' && <Button onClick={() => setDlg({ title: 'Reactivar estafeta', path: `/admin/couriers/${id}/status`, body: { status: 'active' } })}>Reactivar</Button>}
                   <Button kind="secondary" onClick={() => setDlg({ title: 'Registar liquidação do saldo pendente', path: '/admin/payouts', body: { courier_id: id } })}>Registar liquidação</Button>
@@ -390,7 +414,8 @@ export function CourierDetail() {
                     const saved = await api.post(dlg.path, body);
                     await q.reload();
                     if (params.has('registado')) setParams({}, { replace: true });
-                    setMessage(saved.active ? 'Estafeta aprovado e registado. A conta está activa e já pode ficar online.' : 'Decisão registada.');
+                    if (saved.link_type) setNewLink('');
+                    setMessage(saved.link_type ? 'Vínculo actualizado. Os ganhos anteriores foram preservados.' : saved.active ? 'Estafeta aprovado e registado. A conta está activa e já pode ficar online.' : 'Decisão registada.');
                     return true;
                   }}
                 >

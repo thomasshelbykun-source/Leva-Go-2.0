@@ -85,6 +85,36 @@ const totals = `COALESCE(SUM(amount_cents) FILTER (WHERE status='succeeded' AND 
   COALESCE(SUM(amount_cents) FILTER (WHERE status='failed' AND incoming),0) AS failed_in,
   COALESCE(SUM(amount_cents) FILTER (WHERE status='failed' AND NOT incoming),0) AS failed_out`;
 
+// A conta principal consulta as parcelas de trabalho. Os depósitos pessoais são privados.
+r.get('/couriers', async (c) => {
+  principal(c);
+  const rows = await all(c.env.DB, `SELECT p.user_id, u.name, p.link_type,
+    count(l.id) FILTER (WHERE l.kind='entrega') AS deliveries,
+    coalesce(sum(l.amount_cents) FILTER (WHERE l.kind='entrega'),0) AS trips,
+    coalesce(sum(l.amount_cents) FILTER (WHERE l.kind<>'entrega'),0) AS adjustments,
+    coalesce(sum(l.amount_cents) FILTER (WHERE l.payout_id IS NULL AND l.wallet_id IS NULL),0) AS pending,
+    coalesce(sum(l.amount_cents) FILTER (WHERE l.wallet_id IS NOT NULL),0) AS credited,
+    coalesce(sum(l.amount_cents) FILTER (WHERE l.payout_id IS NOT NULL),0) AS settled
+    FROM courier_profiles p JOIN users u ON u.id=p.user_id LEFT JOIN earnings_ledger l ON l.courier_id=p.user_id
+    WHERE p.status<>'pending' OR l.id IS NOT NULL
+    GROUP BY p.user_id,u.name,p.link_type ORDER BY u.name,p.user_id`);
+  return c.json(rows);
+});
+
+r.get('/trips', async (c) => {
+  const u = owner(c);
+  const requested = c.req.query('courier_id');
+  if (u.app !== 'admin' && (u.app !== 'estafeta' || requested !== undefined)) throw forbidden();
+  const id = u.app === 'admin' ? requested : u.id;
+  const page = Number(c.req.query('page') ?? 1);
+  if (!id || !Number.isSafeInteger(page) || page < 1 || page > 100000) throw bad('filtro','Escolha o estafeta e a página.');
+  const entries = await all(c.env.DB, `SELECT l.id, o.code, l.created_at, l.amount_cents, o.courier_link_type,
+      CASE WHEN l.payout_id IS NOT NULL THEN 'settled' WHEN l.wallet_id IS NOT NULL THEN 'credited' ELSE 'pending' END AS state
+    FROM earnings_ledger l JOIN orders o ON o.id=l.order_id
+    WHERE l.courier_id=? AND l.kind='entrega' ORDER BY l.created_at DESC,l.id LIMIT 11 OFFSET ?`, id, (page-1)*10);
+  return c.json({entries:entries.slice(0,10),more:entries.length>10});
+});
+
 r.get('/', async (c) => {
   const u = owner(c);
   const db = c.env.DB;
@@ -108,7 +138,7 @@ r.get('/', async (c) => {
       FROM wallet_remote WHERE source=?`
     : `SELECT id,reference,scope,kind,amount_cents,status,created_at,provider_id,method,failure_reason,
       CASE WHEN owner_id=? AND scope=? THEN checkout_url END AS checkout_url
-      FROM wallet_feed WHERE ${admin ? "kind<>'earnings'" : 'owner_id=? AND scope=?'}`;
+      FROM wallet_feed WHERE ${admin ? "scope='admin'" : 'owner_id=? AND scope=?'}`;
   const args = remote ? [source] : admin ? [u.id, u.app] : [u.id, u.app, u.id, u.app];
   // O extracto seleccionado pode incluir outras carteiras ou aplicações. O limite
   // e a decomposição do saldo LevaGo são sempre locais, na mesma leitura SQL.
@@ -142,10 +172,11 @@ r.get('/', async (c) => {
         )
       : [],
     u.app === 'estafeta'
-      ? one<{ amount: number }>(
+      ? one<{ amount: number; trips: number; link_type: string }>(
           db,
-          `SELECT coalesce(sum(amount_cents),0) AS amount FROM earnings_ledger
-      WHERE courier_id=? AND payout_id IS NULL AND wallet_id IS NULL`,
+          `SELECT p.link_type, coalesce(sum(l.amount_cents) FILTER (WHERE l.kind='entrega'),0) AS trips,
+             coalesce(sum(l.amount_cents) FILTER (WHERE l.payout_id IS NULL AND l.wallet_id IS NULL),0) AS amount
+           FROM courier_profiles p LEFT JOIN earnings_ledger l ON l.courier_id=p.user_id WHERE p.user_id=? GROUP BY p.user_id`,
           u.id
         )
       : null,
@@ -162,6 +193,8 @@ r.get('/', async (c) => {
     history,
     queue,
     earnings: earnings?.amount ?? 0,
+    trip_total: earnings?.trips,
+    link_type: earnings?.link_type,
   });
 });
 

@@ -244,3 +244,15 @@
 .wallet-direction.out svg {
   transform: rotate(-45deg);
 }
+.trip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .8rem;
+  border-top: 1px solid var(--line);
+  padding-top: .85rem;
+  overflow-wrap: anywhere;
+}
+.trip-row > div { display: grid; gap: .2rem; }
+.trip-row > div:last-child { text-align: right; }
+.wallet .card h3 { overflow-wrap: anywhere; }

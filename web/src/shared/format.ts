@@ -81,7 +81,7 @@ const LABELS: Record<string, string> = {
   embalagem_aberta: 'Embalagem aberta', embalagem_danificada: 'Embalagem danificada', embalagem_insegura: 'Embalagem insegura', descricao_divergente: 'Descrição diferente',
   lacre_divergente: 'Lacre divergente', anomalia_na_entrega: 'Anomalia na entrega', destinatario_ausente: 'Destinatário ausente', destinatario_recusa: 'Destinatário recusou',
   morada_errada: 'Morada errada', acidente: 'Acidente', seguranca: 'Segurança',
-  independente: 'Independente', proprio: 'Próprio', bicicleta: 'Bicicleta', motorizada: 'Motorizada',
+  independente: 'Independente', proprio: 'Próprio', interno: 'Interno · sem comissão', bicicleta: 'Bicicleta', motorizada: 'Motorizada',
 };
 export const lbl = (s: string | null | undefined) => (s ? LABELS[s] ?? s : '—');
 

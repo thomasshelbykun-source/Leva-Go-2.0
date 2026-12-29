@@ -1,21 +1,24 @@
+import type { CourierLink } from './domain.js';
 import type { Db, Stmt } from './db.js';
-import { bad, conflict, readUpload, need, notFound, one, uuid, v, type AuthUser } from './core.js';
+import { bad, conflict, forbidden, readUpload, need, notFound, one, uuid, v, type AuthUser } from './core.js';
 import { actorRole, auditStmt, notifyStmt } from './services.js';
 
 type Application = {
-  link_type: 'proprio' | 'independente'; vehicle_kind: 'bicicleta' | 'motorizada'; plate?: string;
+  link_type: CourierLink; vehicle_kind: 'bicicleta' | 'motorizada'; plate?: string;
   ownership: 'empresa' | 'particular'; capacity_kg: number; consent: boolean;
 };
 
 export async function submitApplication(db: Db, userId: string, body: unknown, actor?: AuthUser, newAccount?: Stmt[]) {
   const b = need<Application>(body, {
-    link_type: v.oneOf('proprio', 'independente'),
+    link_type: v.oneOf('proprio', 'independente', 'interno'),
     vehicle_kind: v.oneOf('bicicleta', 'motorizada'),
     plate: v.optStr(20),
     ownership: v.oneOf('empresa', 'particular'),
     capacity_kg: v.num(0.5, 15),
     consent: x => x === true ? null : 'É preciso aceitar a verificação de documentos.',
   });
+  const manager = actor?.roles.includes('super_admin') === true;
+  if (b.link_type === 'interno' && !manager) throw forbidden('Só o super administrador pode registar estafetas internos.');
   if (b.vehicle_kind === 'motorizada' && !b.plate) throw bad('matricula', 'Indique a matrícula da motorizada.');
   const appId = uuid();
   const vehicleId = uuid();
@@ -29,7 +32,7 @@ export async function submitApplication(db: Db, userId: string, body: unknown, a
   if (actor) {
     writes.push(
       auditStmt(db, { id: actor.id, role: actorRole(actor) }, 'courier_application.register', 'courier_application', appId,
-        null, null, { user_id: userId, new_account: !!newAccount, vehicle_id: vehicleId, consent: true }),
+        null, null, { user_id: userId, new_account: !!newAccount, link_type: b.link_type, vehicle_id: vehicleId, consent: true }),
       notifyStmt(db, userId, `courier_app:${appId}:registered`, 'conta', 'Candidatura registada', 'Acompanha os documentos e a decisão na área de estafeta.'),
     );
   }
@@ -42,9 +45,9 @@ export async function submitApplication(db: Db, userId: string, body: unknown, a
          FROM users u LEFT JOIN courier_profiles p ON p.user_id=u.id WHERE u.id=? AND u.status='active'`, userId);
     if (!prior) throw notFound('Conta indisponível.');
     const guard = prior.updated_at ? db.prepare(`UPDATE courier_profiles SET link_type=?,updated_at=now_iso()
-      WHERE user_id=? AND status='pending' AND updated_at=?
+      WHERE user_id=? AND status='pending' AND updated_at=? AND (link_type<>'interno' OR ?=1)
         AND NOT EXISTS(SELECT 1 FROM courier_applications WHERE user_id=? AND status IN ('pending','approved'))`)
-      .bind(b.link_type, userId, prior.updated_at, userId) : profile;
+      .bind(b.link_type, userId, prior.updated_at, manager ? 1 : 0, userId) : profile;
     if (prior.blocked || !await db.guarded(guard, writes)) {
       throw conflict('candidatura_existe', 'Esta conta já tem uma candidatura ou um perfil de estafeta. Consulte a ficha.');
     }

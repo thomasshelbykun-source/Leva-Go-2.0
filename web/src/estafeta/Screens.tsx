@@ -154,6 +154,7 @@ export function CourierHome() {
             <span className={`badge ${online ? 'badge-ok' : 'badge-muted'}`}>{online ? 'Online' : 'Offline'}</span>
           </div>
         </div>
+        {m.profile.link_type === 'interno' && <Notice>Estafeta interno · as viagens não geram comissão.</Notice>}
         <AlertSettings />
         <Card className={online ? 'online-card on' : 'online-card'}>
           <div className="row-between">
@@ -226,7 +227,7 @@ export function CourierHome() {
                         <strong>
                           {o.code} {o.service_type === 'expressa' && <Badge tone="warn">Expressa</Badge>} {o.offered_to_me && <Badge tone="info">Atribuído a si</Badge>}
                         </strong>
-                        <strong>{mt(o.earning_cents)}</strong>
+                        <strong>{o.internal ? 'Sem comissão' : mt(o.earning_cents)}</strong>
                       </div>
                       <small className="ellipsis">Recolha: {o.pickup.text}</small>
                       <small>
@@ -625,7 +626,7 @@ export function History() {
                   </div>
                   <div className="row-between small">
                     <span>{dateTime(o.updated_at)}</span>
-                    <span>{o.amount_cents != null ? mt(o.amount_cents) : '—'}</span>
+                    <span>{o.courier_link_type === 'interno' && o.amount_cents === 0 ? 'Sem comissão' : o.amount_cents != null ? mt(o.amount_cents) : '—'}</span>
                   </div>
                 </Card>
               ))}
@@ -672,7 +673,7 @@ export function Earnings() {
                       <small> {dateTime(e.created_at)} {e.payout_id ? '· liquidado' : e.wallet_id ? '· na carteira' : ''}</small>
                     </span>
                     <span>
-                      {mt(e.amount_cents)}{' '}
+                      {e.courier_link_type === 'interno' && e.kind === 'entrega' ? 'Sem comissão' : mt(e.amount_cents)}{' '}
                       <button className="link" onClick={() => setDispute(e.id)}>
                         Contestar
                       </button>

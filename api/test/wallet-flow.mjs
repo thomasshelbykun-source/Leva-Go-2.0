@@ -14,6 +14,20 @@ export async function testarWallet({ ok, api, BASE, adminToken, admin2Token, cli
     'cliente sem acesso à importação e aos ganhos'
   );
   ok((await available(cli.token)) === 0, 'pagamentos de compras não creditam a carteira pessoal');
+  const fee = (token,fee_bps,version) => api('PUT','/admin/receipt-fee',{token,body:{fee_bps,version}});
+  const rules = (await api('GET','/admin/commission',{token:adminToken})).data;
+  ok(rules.fee_bps===600 && (await fee(admin2Token,400,rules.fee_version)).status===403 &&
+      (await fee(adminToken,-1,rules.fee_version)).status===400, 'só o super ADM pode guardar uma taxa de recebimento válida');
+  const changed = await fee(adminToken,450,rules.fee_version);
+  ok(changed.status===200 && (await fee(adminToken,500,rules.fee_version)).status===409 &&
+      (await fee(adminToken,600,changed.data.fee_version)).status===200, 'alteração da taxa com versão e reposição');
+  ok((await get(cli.token,'/trips')).status===403 && (await get(winner.token,'/couriers')).status===403 &&
+      (await get(admin2Token,'/couriers')).status===403 && (await get(winner.token,'/trips?courier_id=outro')).status===403,
+      'cada estafeta só pode consultar as suas próprias viagens');
+  const trips = (await get(winner.token,'/trips')).data.entries;
+  const selected = (await get(adminToken,'/trips?courier_id='+winner.user.id)).data.entries;
+  ok(trips.length>0 && JSON.stringify(trips)===JSON.stringify(selected) && trips.every(t=>!('price_cents' in t)),
+    'o valor recebido por viagem coincide nos dois painéis sem expor o preço pago pelo cliente');
   const settings = '/admin/settings/paysuite';
   const toggle = async (enabled) =>
     api('PUT', settings, { token: adminToken, body: { enabled, version: (await get(adminToken)).data.version } });
@@ -186,6 +200,10 @@ export async function testarWallet({ ok, api, BASE, adminToken, admin2Token, cli
     (await api('POST', '/account/delete', { token: cli.token, body: { password, confirm_user_id: cli.user.id } })).data.error === 'carteira_activa',
     'não perde fundos ao eliminar uma conta com saldo'
   );
+  const roster = (await get(adminToken,'/couriers')).data;
+  const line = roster.find(x=>x.user_id===winner.user.id);
+  ok(line && line.trips+line.adjustments===line.credited+line.settled+line.pending && line.credited>0 &&
+     (await get(adminToken)).data.entries.every(m=>m.scope==='admin'), 'os créditos conciliam por estafeta e os depósitos pessoais ficam fora do extracto da plataforma');
   const personal = await get(cli.token, '?view=paysuite');
   ok(
     !personal.data.history.length &&

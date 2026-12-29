@@ -1,11 +1,14 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useSession } from '../shared/session';
 import { legalVersion } from '../shared/Legal';
 import { Button, Card, ErrorBox, Field, Page, Tabs, useAction } from '../shared/ui';
 
 export function RegisterCourier() {
-  const { api } = useSession();
+  const { api, me } = useSession();
+  const manager = me?.roles.includes('super_admin');
+  const [params] = useSearchParams();
+  const [link, setLink] = useState(manager && params.get('vinculo') === 'interno' ? 'interno' : 'independente');
   const nav = useNavigate();
   const a = useAction();
   const [account, setAccount] = useState<'new' | 'existing'>('new');
@@ -42,8 +45,12 @@ export function RegisterCourier() {
         </Card>
         <Card className="stack">
           <h2>Dados da candidatura</h2>
-          <Field label="Vínculo"><select name="link_type">
-            <option value="independente">Independente</option><option value="proprio">Próprio</option>
+          <Field label="Vínculo" hint={link === 'interno' ? 'As entregas contam para o histórico, sem gerar comissão.' :
+            link === 'proprio' ? 'Recebe o valor por entrega definido no contrato.' : 'Recebe a percentagem definida pela LevaGo.'}>
+            <select name="link_type" value={link} onChange={e => setLink(e.target.value)}>
+            <option value="independente">Independente · por comissão</option>
+            <option value="proprio">Próprio · por contrato</option>
+            {manager && <option value="interno">Interno · sem comissão</option>}
           </select></Field>
           <Field label="Veículo"><select value={vehicle} onChange={e => setVehicle(e.target.value)}>
             <option value="bicicleta">Bicicleta</option><option value="motorizada">Motorizada</option>

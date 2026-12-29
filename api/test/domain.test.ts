@@ -124,6 +124,12 @@ describe('Remuneração e telefones', () => {
     expect(courierEarning('independente', 10_000, cfg)).toBe(7000);
     expect(courierEarning('proprio', 10_000, cfg)).toBe(0);
   });
+  it('o vínculo interno ignora tanto o contrato como a comissão por viagem', () => {
+    const cfg = { independent_share_bps: 8500, own_per_delivery_cents: 1200 };
+    expect(courierEarning('interno', 15000, cfg)).toBe(0);
+    expect(courierEarning('proprio', 15000, cfg)).toBe(1200);
+    expect(courierEarning('independente', 15000, cfg)).toBe(12750);
+  });
   it('normaliza telemóveis de Moçambique', () => {
     expect(normalizePhone('84 123 4567')).toBe('+258841234567');
     expect(normalizePhone('+258 86 123 4567')).toBe('+258861234567');
