@@ -35,6 +35,29 @@
   color: #dce8fb;
   max-width: 48ch;
 }
+.wallet-breakdown {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.25rem 0 0;
+  max-width: 28rem;
+  padding-bottom: 0.8rem;
+  border-bottom: 1px solid #ffffff45;
+  font-size: 0.94rem;
+}
+.wallet-breakdown > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.wallet-breakdown dt {
+  color: #dce8fb;
+}
+.wallet-breakdown dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 .wallet-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;

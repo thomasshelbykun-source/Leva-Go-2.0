@@ -110,13 +110,19 @@ r.get('/', async (c) => {
       CASE WHEN owner_id=? AND scope=? THEN checkout_url END AS checkout_url
       FROM wallet_feed WHERE ${admin ? "kind<>'earnings'" : 'owner_id=? AND scope=?'}`;
   const args = remote ? [source] : admin ? [u.id, u.app] : [u.id, u.app, u.id, u.app];
+  // O extracto seleccionado pode incluir outras carteiras ou aplicações. O limite
+  // e a decomposição do saldo LevaGo são sempre locais, na mesma leitura SQL.
+  const balance = admin
+    ? 'wallet_admin_summary'
+    : '(SELECT wallet_available(?,?) AS available)';
   const [summary, entries, history, queue, earnings, enabled] = await Promise.all([
     one(
       db,
-      `SELECT wallet_available(?,?) AS available,${totals} FROM
-        (SELECT *,kind NOT IN ('withdrawal','refund') AS incoming FROM (${feed}) f) s`,
-      u.app,
-      u.id,
+      `SELECT b.*, statement_totals.* FROM ${balance} b CROSS JOIN (
+        SELECT ${totals} FROM
+          (SELECT *,kind NOT IN ('withdrawal','refund') AS incoming FROM (${feed}) f) s
+      ) statement_totals`,
+      ...(admin ? [] : [u.app, u.id]),
       ...args
     ),
     all(
