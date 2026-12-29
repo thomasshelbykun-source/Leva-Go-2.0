@@ -52,7 +52,7 @@ it('envia Web Push cifrado e sinal FCM sem dados da encomenda, só com transport
   await deliverAlerts(env);
   expect(confirmed.sort()).toEqual(['browser','phone']);
   const web = fake.mock.calls.find(([url])=>url===endpoint)![1];
-  expect(web.redirect).toBe('error');
+  expect(web.redirect).toBe('manual');
   expect(new Headers(web.headers).get('content-encoding')).toBe('aes128gcm');
   expect(new Headers(web.headers).get('authorization')).toMatch(/^vapid /);
   expect(Buffer.from(web.body as Uint8Array).includes('LG-1')).toBe(false);

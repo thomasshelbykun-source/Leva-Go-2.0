@@ -46,7 +46,7 @@ async function firebase(config: string) {
   const assertion = await new SignJWT({ scope: 'https://www.googleapis.com/auth/firebase.messaging' })
     .setProtectedHeader({ alg: 'RS256' }).setIssuer(account.client_email).setAudience(url)
     .setIssuedAt().setExpirationTime('55m').sign(await importPKCS8(account.private_key, 'RS256'));
-  const res = await fetch(url, { method: 'POST', redirect: 'error', signal: timeout(),
+  const res = await fetch(url, { method: 'POST', redirect: 'manual', signal: timeout(),
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }) });
   if (!res.ok) throw new Error('FCM auth');
   const { access_token } = await res.json() as {access_token: string};
@@ -83,13 +83,13 @@ export async function deliverAlerts(env: Env) {
         const sub: PushSubscription = { endpoint: row.address, expirationTime: null, keys: JSON.parse(row.credentials) };
         const payload = await buildPushPayload({ data: {receipt:row.receipt}, options: { ttl: 180, urgency: 'high' } }, sub,
           { subject: 'https://levago.pages.dev', publicKey: keys.public_key, privateKey: keys.private_key });
-        res = await fetch(row.address, { ...payload, redirect: 'error', signal: timeout() });
+        res = await fetch(row.address, { ...payload, redirect: 'manual', signal: timeout() });
         expired = res.status === 404 || res.status === 410;
       } else {
         // O sinal FCM apenas acorda o telefone. A lista é validada no momento da recepção.
         const auth = await (fcm ??= firebase(env.FCM_SERVICE_ACCOUNT!));
         res = await fetch('https://fcm.googleapis.com/v1/projects/' + auth.project + '/messages:send', {
-          method: 'POST', redirect: 'error', signal: timeout(),
+          method: 'POST', redirect: 'manual', signal: timeout(),
           headers: { Authorization: 'Bearer ' + auth.token, 'Content-Type': 'application/json' },
           body: JSON.stringify({ message: { token: row.address, data: { event: 'orders' },
             android: { priority: 'high', ttl: '300s', collapse_key: 'orders' } } }),
