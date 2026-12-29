@@ -1,5 +1,5 @@
 // Adaptadores de integrações externas. Cada um pode ser trocado sem mexer nas regras de negócio.
-import { ApiError, type Env } from './core.js';
+import { ApiError, one, parseJson, type Env } from './core.js';
 
 // ------------------------------------------------------------------ Rotas por estrada
 export interface RouteResult {
@@ -149,7 +149,7 @@ export type PaymentProvider = 'mpesa' | 'emola' | 'sandbox';
  */
 export async function startCharge(env: Env, provider: PaymentProvider, intent: { id: string; amount_cents: number; msisdn: string }) {
   if (provider === 'sandbox') {
-    if (env.ENVIRONMENT === 'production') throw new ApiError(400, 'metodo_indisponivel', 'Pagamento de teste não disponível em produção.');
+    if (!isSandboxRuntime(env)) throw new ApiError(400, 'metodo_indisponivel', 'Pagamento de teste não disponível em produção.');
     return { provider_ref: `SBX-${intent.id.slice(0, 8)}` };
   }
   // M-Pesa e e-Mola são manuais: não há cobrança automática. A referência identifica a transferência.
@@ -168,16 +168,29 @@ export interface PaySettings {
   account_name: string;
 }
 
-export const PAY_DEFAULTS: PaySettings = {
+const PAY_DEFAULTS: PaySettings = {
   mpesa_enabled: false,
   emola_enabled: false,
-  sandbox_enabled: true,
+  sandbox_enabled: false,
   pay_on_delivery_enabled: false,
   pay_on_delivery_max_cents: 0,
   mpesa_number: '',
   emola_number: '',
   account_name: '',
 };
+
+export function isSandboxRuntime(env: Env) {
+  return ['dev','test','staging'].includes(env.ENVIRONMENT);
+}
+
+// O servidor e a base têm de concordar. Um interruptor no painel nunca basta.
+export async function paymentSettings(env: Env): Promise<PaySettings> {
+  const row = await one<{ value: string; sandbox_db: boolean }>(env.DB,
+    "SELECT value, sandbox_database() AS sandbox_db FROM system_settings WHERE key='payments'");
+  const pay = { ...PAY_DEFAULTS, ...parseJson<Partial<PaySettings>>(row?.value, {}) };
+  pay.sandbox_enabled = isSandboxRuntime(env) && row?.sandbox_db === true && pay.sandbox_enabled === true;
+  return pay;
+}
 
 /** Um método manual só fica disponível quando o Admin o liga e indica o número que recebe o dinheiro. */
 export function manualMethods(pay: PaySettings) {

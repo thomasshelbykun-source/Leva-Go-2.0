@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { all, ApiError, getSetting, nowIso, one, parseJson, run, type Env, type Vars } from './lib/core.js';
+import { all, ApiError, nowIso, one, parseJson, run, type Env, type Vars } from './lib/core.js';
 import { getDb, isNeonUrl, openDb, openHttpDb } from './lib/db.js';
 import { fitsBusinessHours, type OrderStatus } from './lib/domain.js';
 import { envFlags, publishedRates, loadHours, loadSession, notifyStmt, transition, type OrderRow } from './lib/services.js';
@@ -15,7 +15,7 @@ import courier from './routes/courier.js';
 import customer from './routes/customer.js';
 import payments, { refreshPendingPaySuite } from './routes/payments.js';
 import { paysuiteReady } from './lib/paysuite-config.js';
-import { manualMethods, PAY_DEFAULTS } from './lib/adapters.js';
+import { manualMethods, paymentSettings } from './lib/adapters.js';
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -152,7 +152,7 @@ app.get('/v1/config', async (c) => {
       'SELECT id, name, kind, polygon, city FROM service_zones WHERE active = 1'),
     all<{ key: string; value: string }>(db,
       "SELECT key, value FROM system_settings WHERE key IN ('company','limits','service_types','app','scheduling')"),
-    getSetting(db, 'payments', PAY_DEFAULTS),
+    paymentSettings(c.env),
     publishedRates(c.env),
     paysuiteReady(c.env),
   ]);
@@ -161,7 +161,7 @@ app.get('/v1/config', async (c) => {
   return c.json({
     ...envFlags(c.env),
     ...settings,
-    api_revision: 23,
+    api_revision: 24,
     hours,
     open_now: now.ok,
     zones: zones.map((z) => ({ ...z, polygon: parseJson(z.polygon, []) })),
@@ -170,7 +170,7 @@ app.get('/v1/config', async (c) => {
       // M-Pesa e e-Mola manuais: só aparecem quando o Admin os liga e indica o número que recebe.
       ...manualMethods(pay),
       paysuite,
-      sandbox: pay.sandbox_enabled && c.env.ENVIRONMENT !== 'production',
+      sandbox: pay.sandbox_enabled,
       na_entrega: pay.pay_on_delivery_enabled,
     },
     pricing_published: pricing.rules.length > 0,

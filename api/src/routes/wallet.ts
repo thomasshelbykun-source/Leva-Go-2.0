@@ -146,6 +146,7 @@ r.get('/', async (c) => {
     canMove(c.env, cfg),
   ]);
   return c.json({
+    mode: cfg.row.sandbox_db ? 'sandbox' : 'live',
     ready: cfg.ready,
     enabled,
     version: admin ? cfg.row.version : undefined,

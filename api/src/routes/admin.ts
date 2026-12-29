@@ -5,7 +5,7 @@ import { cleanName, nameKey } from '../../../shared/bairros.js';
 import { paySuiteAdminStatus, paySuiteConfig, sealPaySuite } from '../lib/paysuite-config.js';
 import type { Db, Stmt } from '../lib/db.js';
 import { Hono } from 'hono';
-import { roadRoute } from '../lib/adapters.js';
+import { isSandboxRuntime, roadRoute } from '../lib/adapters.js';
 import { all, bad, conflict, files, forbidden, getSetting, need, normalizePhone, notFound, nowIso, one, parseJson, run, uuid, v, type AuthUser, type Ctx, type Env, type Vars } from '../lib/core.js';
 import { checkRoadDistance, pointInPolygon, priceFor, STATUS_LABELS, vehicleCanCarry, type LonLat, type OrderStatus, type PricingRule } from '../lib/domain.js';
 import { custodyStmt, MAX_PHOTOS } from '../lib/custody.js';
@@ -100,7 +100,7 @@ r.get('/dashboard', async (c) => {
     ),
     all(
       db,
-      `SELECT to_char(created_at::timestamptz AT TIME ZONE 'Africa/Maputo', 'YYYY-MM-DD') AS day, COUNT(*) AS orders, SUM(CASE WHEN status = 'ENTREGUE' THEN 1 ELSE 0 END) AS delivered, COALESCE(SUM(CASE WHEN payment_status IN ('succeeded') THEN price_cents END),0) AS revenue_cents
+      `SELECT to_char(created_at::timestamptz AT TIME ZONE 'Africa/Maputo', 'YYYY-MM-DD') AS day, COUNT(*) AS orders, SUM(CASE WHEN status = 'ENTREGUE' THEN 1 ELSE 0 END) AS delivered, COALESCE(SUM(CASE WHEN payment_status='succeeded' AND NOT historical_sandbox_order(id) THEN price_cents END),0) AS revenue_cents
          FROM orders WHERE created_at BETWEEN ? AND ? GROUP BY day ORDER BY day`,
       ...range,
     ),
@@ -552,7 +552,7 @@ r.post('/payments/:id/manual-review', async (c) => {
   ]);
   // Mesmo caminho que um webhook: idempotente e com as mesmas regras (pedido avança, plano activa, reembolso se cancelado).
   const res = await applyPaymentEvent(
-    c.env.DB,
+    c.env.DB, pi.provider as 'mpesa' | 'emola',
     { event_id: `manual-${pi.id}`, intent_id: pi.id, status: b.decision === 'confirmar' ? 'succeeded' : 'failed', amount_cents: pi.amount_cents, reason: b.decision === 'rejeitar' ? b.reason : undefined },
     JSON.stringify({ manual: true, by: u.id, txn: pi.manual_txn_ref }),
   );
@@ -1067,6 +1067,7 @@ r.put('/settings/:key', async (c) => {
   const key = c.req.param('key');
   if (!EDITABLE_SETTINGS.includes(key)) throw notFound();
   const b = need<{ value: Record<string, unknown>; reason?: string }>(await c.req.json(), { value: (x) => (x && typeof x === 'object' && !Array.isArray(x) ? null : 'Valor inválido.'), ...reasonRule });
+  if (key === 'payments' && !isSandboxRuntime(c.env)) b.value.sandbox_enabled = false;
   if (key === 'plans') b.value.express_supplement_cents = 0;
   if (key === 'custody') {
     const rules = { pickup_code_required: v.bool(), seal_required: v.bool(), declaration_version: v.str(1, 100),

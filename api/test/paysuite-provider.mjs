@@ -1,14 +1,15 @@
 // Apenas o servidor Node iniciado pelo teste importa este ficheiro.
-const api = 'https://paysuite.tech/api/v1/payments';
+const api = 'https://paysuite.invalid/api/v1/payments';
 const payments = new Map();
 const transfers = new Map();
-const root = 'https://paysuite.tech/api/v1/';
+const root = 'https://paysuite.invalid/api/v1/';
 
 const orderReads = new Map();
 const openingAttempts = new Map();
 let failNextList = false;
 const fetchOriginal = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
+  if (String(url).startsWith('https://paysuite.tech/')) throw new Error('Acesso Live proibido nos testes');
   if (String(url)==='https://fcm.googleapis.com/fcm/send/levago-mock') {
     const h = new Headers(init.headers);
     return new Response(null,{status: h.get('content-encoding')==='aes128gcm' &&

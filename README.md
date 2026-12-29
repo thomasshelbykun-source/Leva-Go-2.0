@@ -26,8 +26,16 @@ As tabelas estão em `api/db/`. Para aplicar as migrações a uma base nova:
 ```bash
 cd api
 DATABASE_URL='postgres://...' npm run db:migrate   # tabelas
-DATABASE_URL='postgres://...' npm run db:seed      # zona e tarifa de teste (só staging)
+ENVIRONMENT=staging DATABASE_URL='postgres://...' npm run db:seed      # zona e tarifa de teste (só staging)
 ```
+
+### Separação dos pagamentos
+
+A migração `0018_isolar_sandbox.sql` inicia a base em Live. Em produção use `ENVIRONMENT=production` e apenas `db:migrate`. O modo Live da LevaGo não certifica o tipo de conta nem as taxas do prestador.
+
+Para simular pagamentos, use outra base, vazia, com `ENVIRONMENT=staging` e `db:seed`. Não copie credenciais, clientes nem movimentos da produção. Em desenvolvimento e staging a API desliga a PaySuite. Nos testes automáticos o prestador é simulado localmente.
+
+Os relatórios financeiros e as liquidações devem consultar as vistas `payment_intents`, `subscriptions`, `invoices`, `refunds`, `express_credits` e `earnings_ledger`. As tabelas subjacentes conservam o histórico isolado. Se a migração detectar recebimentos reais ou ganhos já transferidos nos registos a separar, a transacção é interrompida para reconciliação.
 
 ### Tarefas periódicas
 
@@ -76,7 +84,7 @@ npm install
 cd api
 cp .env.example .env.local   # DATABASE_URL de um Postgres local
 npm run db:migrate
-npm run db:seed
+ENVIRONMENT=dev npm run db:seed
 npm run dev                  # API em http://localhost:8787
 ```
 

@@ -7,6 +7,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { unlinkSync, writeFileSync } from 'node:fs';
+import { testLiveIsolation } from './live-wallet.mjs';
 import { testarWallet } from './wallet-flow.mjs';
 import { testarPaySuite, testarConfigPaySuite } from './paysuite-flow.mjs';
 import { testarFuncoes } from './funcoes.mjs';
@@ -59,7 +60,7 @@ async function photo(token, path = '/courier/proofs/upload') {
 async function main() {
   console.log('Preparar base de dados local…');
   await adminSql(ADMIN_URL, `CREATE DATABASE ${DB_NAME}`);
-  execFileSync('npx', ['tsx', 'scripts/migrate.ts', '--seed'], { stdio: 'pipe', env: { ...process.env, DATABASE_URL: dbUrl } });
+  execFileSync('npx', ['tsx', 'scripts/migrate.ts', '--seed'], { stdio: 'pipe', env: { ...process.env, ENVIRONMENT: 'test', DATABASE_URL: dbUrl } });
 
   // E2E_DB_DRIVER=http: a API fala com a base de dados por HTTP, como na Cloudflare com o Neon
   // (aqui através de uma imitação local do endpoint /sql do Neon).
@@ -371,6 +372,7 @@ async function main() {
     ok(beforeActivation.data.total_cents > 0 && !beforeActivation.data.covered_by_subscription, 'subscrição pendente não impede uma viagem avulsa');
     const spi = await api('POST', '/payments/intents', { token: cli.token, body: { subscription_id: sub.data.id, provider: 'sandbox', msisdn: '842000001' }, idem: 'pag-sub-1' });
     await api('POST', `/payments/intents/${spi.data.id}/simulate`, { token: cli.token, body: { outcome: 'succeeded' } });
+    await testLiveIsolation(dbUrl, cli.user.id, orderId, sub.data.id);
     const stale = await api('POST', '/orders', { token: cli.token, body: { ...orderBody, quote_id: beforeActivation.data.quote_id }, idem: 'stale-paid-0001' });
     ok(stale.status === 409 && stale.data.error === 'saldo_alterado', 'não cobra a cotação anterior à activação do pacote');
     const outside = await api('POST', '/quotes', { token: cli.token, body: { ...normalTrip, service_type: 'expressa' } });
@@ -419,7 +421,12 @@ async function main() {
     const mq = await api('POST', '/quotes', { token: cli.token, body: { pickup: A, dropoff: B, weight_kg: 1, service_type: 'normal' } });
     const mo = await api('POST', '/orders', { token: cli.token, body: { ...orderBody, quote_id: mq.data.quote_id, payment_method: 'mpesa' }, idem: 'pedido-mpesa-1' });
     ok(mo.status === 201 && mo.data.status === 'AGUARDA_PAGAMENTO', 'encomenda M-Pesa aguarda pagamento');
+    const mixed = await api('POST', '/payments/intents', { token: cli.token, body: { order_id: mo.data.id, provider: 'sandbox', msisdn: '842000001' }, idem: 'pag-mixed' });
+    ok(mixed.status === 409 && mixed.data.error === 'ambiente_pagamento', 'uma encomenda M-Pesa não aceita uma simulação');
     const mpi = await api('POST', '/payments/intents', { token: cli.token, body: { order_id: mo.data.id, provider: 'mpesa', msisdn: '842000001' }, idem: 'pag-mpesa-1' });
+    const wrong = JSON.stringify({ event_id:'evt-wrong-provider', intent_id:mpi.data.id, status:'succeeded', amount_cents:mpi.data.amount_cents });
+    const cross = await fetch(`${BASE}/payments/webhook/sandbox`, {method:'POST',body:wrong,headers:{'x-levago-signature':createHmac('sha256','segredo-teste').update(wrong).digest('hex')}});
+    ok(cross.status === 400 && (await cross.json()).error==='provedor_divergente', 'um webhook de teste assinado não confirma M-Pesa');
     ok(mpi.status === 201 && mpi.data.manual?.number === '841234567' && mpi.data.manual.reference === mo.data.code, 'cliente recebe número, valor e referência para transferir');
     ok((await api('POST', `/admin/payments/${mpi.data.id}/manual-review`, { token: adminToken, body: { decision: 'confirmar', reason: 'Vi no extracto' } })).status === 400, 'não confirma sem código da transacção');
     ok((await api('POST', `/payments/intents/${mpi.data.id}/manual-reference`, { token: cli.token, body: { txn_ref: 'ABC12XYZ9' } })).status === 200, 'cliente indica o código da transacção');

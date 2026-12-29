@@ -36,6 +36,7 @@ type Movement = {
 };
 type Review = Movement & { holder: string; phone: string; method: keyof typeof channels };
 type WalletData = {
+  mode?: 'live' | 'sandbox';
   ready: boolean;
   enabled: boolean;
   version?: number;
@@ -163,6 +164,8 @@ function WalletPage() {
                   </button>
                 </div>
               )}
+              {d.mode === 'sandbox' && <Notice>Sandbox · Simulação sem dinheiro real</Notice>}
+              {admin && d.mode === 'live' && <div><Badge tone="ok">LevaGo · Modo Live</Badge></div>}
               <section className="wallet-head">
                 {remote ? (
                   <div>

@@ -4,7 +4,7 @@ import { fromB64, toB64 } from './crypto.js';
 export const PAYSUITE_WEBHOOK = 'https://levago.pages.dev/v1/payments/webhook/paysuite';
 
 type SecretName = 'api_token' | 'webhook_secret';
-type Stored = { version: number; enabled: boolean | null; api_token: string | null; webhook_secret: string | null };
+type Stored = { sandbox_db: boolean; version: number; enabled: boolean | null; api_token: string | null; webhook_secret: string | null };
 const utf8 = new TextEncoder();
 
 function material(env: Env, source: string) {
@@ -45,9 +45,15 @@ async function openSecret(env: Env, row: Stored, name: SecretName) {
 
 export async function paySuiteConfig(env: Env, version?: number) {
   const row = version === undefined
-    ? await one<Stored>(env.DB, 'SELECT * FROM paysuite_config ORDER BY version DESC LIMIT 1')
-    : await one<Stored>(env.DB, 'SELECT * FROM paysuite_config WHERE version = ?', version);
+    ? await one<Stored>(env.DB, 'SELECT *, sandbox_database() AS sandbox_db FROM paysuite_config ORDER BY version DESC LIMIT 1')
+    : await one<Stored>(env.DB, 'SELECT *, sandbox_database() AS sandbox_db FROM paysuite_config WHERE version = ?', version);
   if (!row) throw new ApiError(503, 'config_paysuite', 'A configuração da PaySuite está indisponível.');
+  if (row.sandbox_db !== (env.ENVIRONMENT !== 'production')) {
+    throw new ApiError(503, 'ambiente_pagamento', 'O ambiente da aplicação não corresponde à base de pagamentos.');
+  }
+  // Em dev/staging nem abrir as credenciais. O teste automático usa um servidor fictício.
+  if (row.sandbox_db && env.ENVIRONMENT !== 'test')
+    return { row, token: '', webhook: '', enabled: false, ready: false };
   const [token, storedWebhook] = await Promise.all([openSecret(env, row, 'api_token'), openSecret(env, row, 'webhook_secret')]);
   // Instalações anteriores podiam guardar o URL público no campo do segredo.
   const webhook = /^https?:\/\//i.test(storedWebhook) ? '' : storedWebhook;
