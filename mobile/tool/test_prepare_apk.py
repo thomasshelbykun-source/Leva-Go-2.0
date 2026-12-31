@@ -43,7 +43,7 @@ class Firebase(unittest.TestCase):
         result = self.prepare('nova', json.dumps(self.config))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('applicationIdSuffix = ".nova"', self.gradle.read_text())
-        self.assertIn('LevaGo 2.0', self.manifest.read_text())
+        self.assertEqual(self.manifest.read_text(), 'android:label="LevaGo"')
         self.assertEqual({e.get('name'): e.text for e in parse(self.res).getroot()}, {
             'google_app_id': '1:123:android:123abc', 'google_api_key': 'example',
             'gcm_defaultSenderId': '123', 'project_id': 'leva-go-12345'})
@@ -55,10 +55,12 @@ class Firebase(unittest.TestCase):
 
     def test_teste(self):
         self.assertEqual(self.prepare('teste', json.dumps(self.config)).returncode, 0)
+        self.assertEqual(self.manifest.read_text(), 'android:label="LevaGo Teste"')
         self.assertFalse(self.res.exists())
 
     def test_antiga(self):
         self.assertEqual(self.prepare('oficial', json.dumps(self.config)).returncode, 0)
+        self.assertEqual(self.manifest.read_text(), 'android:label="LevaGo"')
         self.assertFalse(self.res.exists())
 
     def test_sem_configuracao(self):
