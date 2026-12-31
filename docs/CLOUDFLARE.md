@@ -21,6 +21,12 @@ As definições `nodejs_compat`, `ENVIRONMENT` e `CORS_ORIGINS` vêm do ficheiro
 
 Há mais 2 formas de publicar. Pode usar todas.
 
+## Registo e recuperação de acesso
+
+O registo cria a conta e inicia a sessão directamente. O e-mail é opcional e, quando indicado, fica associado à conta. O registo funciona mesmo sem serviços de e-mail ou SMS.
+
+Para recuperar a palavra-passe por e-mail, confirme um domínio no Resend, crie uma chave de API e guarde-a em `RESEND_API_KEY`. Configure `EMAIL_FROM` com um remetente desse domínio. Para contas só com telemóvel, configure `SMS_PROVIDER_URL` e `SMS_PROVIDER_KEY`. Guarde as chaves como segredos nos serviços que executam a API e volte a publicar depois da alteração.
+
 ## 1. Publicação automática (GitHub)
 
 Em cada envio para `main`, o GitHub publica a API e o site sozinho (`.github/workflows/cloudflare.yml`).
