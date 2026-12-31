@@ -582,6 +582,12 @@ export async function testarEcras(ctx) {
       await page.getByRole('button', { name: /Continuar/ }).first().click();
       ok(await page.getByText('Dados da encomenda').isVisible(), 'Encomenda: passo 2 abre depois dos bairros');
       await shot('2-encomenda');
+      ok(await page.locator('.cx-steps li').count() === 4, 'Nova encomenda mostra os quatro passos');
+      const savedAreas = covered ? ['Saguar', 'Ivagalane'] : ['Icídua', 'Coalane'];
+      await page.locator('.page-cx .page-head').getByRole('button', { name: 'Voltar' }).click();
+      ok(await fields.first().inputValue() === savedAreas[0] && await fields.nth(1).inputValue() === savedAreas[1],
+        'Voltar regressa a Locais e mantém os dois bairros');
+      await page.getByRole('button', { name: /Continuar/ }).first().click();
       const cont2 = page.getByRole('button', { name: 'Continuar' });
       ok(await cont2.isDisabled(), 'Encomenda: Continuar fica bloqueado sem os dados');
       await page.getByText('≤ 1 kg').click();

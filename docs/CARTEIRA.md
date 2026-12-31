@@ -12,6 +12,10 @@ Nos dois separadores, **Limite de levantamento da LevaGo** mostra as entradas br
 4. Antes de activar, confirme que a chave da LevaGo permite criar pagamentos e levantamentos, que leu os custos, que a conta está habilitada para a actividade prevista e que o saldo líquido cobre os fundos dos utilizadores. Para ligar, escolha **Activar depósitos e levantamentos** e confirme a palavra-passe da LevaGo. A activação vale para a versão da configuração e a chave em uso. A carteira volta ao modo de consulta quando a configuração muda. **Pausar movimentos** impede novos pedidos e autorizações. As consultas e a confirmação das operações anteriores continuam.
 5. Em **Levantamentos a autorizar**, verifique o titular, número registado, valor e referência. Autorizar envia a transferência à PaySuite. Recusar liberta a reserva. Para levantar da conta principal, indique o titular e o número de destino. A confirmação com a palavra-passe envia o pedido directamente.
 
+### Exemplo de cálculo
+
+Numa venda confirmada de 100 MT com taxa estimada de 6%, a parcela da PaySuite é de 6 MT. Se o independente tiver direito a 20% do preço da viagem, recebe 20 MT e a parcela da LevaGo é de 74 MT. Com um interno, a comissão é zero e ficam 94 MT para a plataforma. O exemplo assume uma única venda avulsa, sem ajustes, reservas ou custos de levantamento. Os valores efectivos dependem das definições guardadas para cada operação.
+
 ## Vínculos e taxas
 
 Em **Estafetas → Registar interno**, o super administrador pode inscrever um estafeta interno. A candidatura passa pela aprovação habitual. Para mudar uma ficha existente, abra **Estafetas → Abrir → Alterar vínculo** e confirme em **Guardar vínculo**. Conclua as tarefas em curso antes da mudança. O histórico de ganhos mantém-se.

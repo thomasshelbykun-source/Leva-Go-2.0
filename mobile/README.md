@@ -4,6 +4,8 @@ A **LevaGo 2.0** é a aplicação principal para clientes, estafetas e administr
 
 A [2.0.39](https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases/tag/apk-nova-39) serve de referência para as actualizações. Preserva o identificador e o [certificado de distribuição](tool/nova_cert.sha256). A antiga 2.0.29 e a LevaGo Teste têm outros identificadores. Quem usa uma dessas aplicações terá de instalar a LevaGo 2.0 em separado e entrar na sua conta. Os rascunhos locais ficam na aplicação de origem.
 
+Nas novas compilações, o nome apresentado no telemóvel é **LevaGo**. O número da versão continua nos detalhes da aplicação. A edição de teste conserva o nome **LevaGo Teste**. A mudança de nome mantém o identificador, a assinatura exigida e a configuração do Firebase.
+
 ## Preparar o APK
 
 1. Configura os [avisos do Firebase](../docs/AVISOS.md) apenas para a LevaGo 2.0. O ficheiro de cliente vai na variável de Actions `GOOGLE_SERVICES_JSON`. A conta de serviço fica só no servidor.

@@ -1,9 +1,12 @@
 // Service worker simples: guarda a "casca" da aplicação para abrir sem rede.
 // Os pedidos à API nunca são guardados em cache (dados pessoais e estados em tempo real).
 // v4: só guarda ficheiros JavaScript, CSS e imagens que chegaram bem (nunca uma página HTML no lugar de um ficheiro).
-const CACHE = 'levago-shell-v4';
+const CACHE = 'levago-shell-v5';
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/icon.svg', '/manifest.webmanifest'])));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll([
+    '/icon.svg', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png',
+    '/icon-maskable-512.png', '/apple-touch-icon.png',
+  ])));
   self.skipWaiting();
 });
 self.addEventListener('activate', (e) => {
