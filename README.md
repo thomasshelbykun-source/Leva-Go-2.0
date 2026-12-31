@@ -1,122 +1,111 @@
 # LevaGo 2.0
 
-Plataforma de entregas de encomendas para Quelimane. Este repositório tem:
+A LevaGo organiza entregas e recolhas em Quelimane, Moçambique. Clientes, estafetas e administração usam a mesma plataforma no [site](https://levago.pages.dev) e na aplicação Android **LevaGo**. Os valores são apresentados em meticais (MT) e os horários seguem a hora de Maputo.
 
-- `api/`: a API (Hono num Cloudflare Worker) e a base de dados Postgres no Neon. Os ficheiros privados ficam na própria base.
-- `web/`: o site (PWA em React) com três áreas: Cliente (`/cliente`), Estafeta (`/estafeta`) e Admin (`/admin`).
+| Área | O que permite fazer |
+| --- | --- |
+| [Cliente](https://levago.pages.dev/cliente) | Pedir uma entrega ou recolha, contratar um pacote, acompanhar uma encomenda e avaliar o serviço. |
+| [Estafeta](https://levago.pages.dev/estafeta) | Apresentar a candidatura, indicar disponibilidade, aceitar ou recusar tarefas e consultar ganhos. |
+| [Administração](https://levago.pages.dev/admin) | Gerir bairros, tarifas, encomendas, estafetas, pagamentos e carteiras, de acordo com as permissões da conta. |
 
-A versão Android (APK) vem depois, com Capacitor, a partir do mesmo site.
+## Operação
 
-## Regras principais
+### Encomendas e preços
 
-- Distância máxima de 15 km por estrada e peso máximo de 15 kg.
-- Modalidades normal e expressa. Moeda MZN. Hora de Maputo.
-- Estados da encomenda: AGUARDA_PAGAMENTO, PENDENTE_ATRIBUICAO, ATRIBUIDO, ACEITE, RECOLHIDO, EM_TRANSPORTE, ENTREGUE, e também CANCELADO, FALHA_ENTREGA, DEVOLUCAO_PENDENTE e DEVOLVIDO.
-- Os pagamentos M-Pesa e e-Mola estão simulados até haver as APIs oficiais. Em staging existe o método "Pagamento de teste (simulado)".
+1. Em **Administração → Bairros**, adicione os bairros pelo nome. O cliente escolhe os bairros de recolha e de entrega e pode indicar referências sem marcar pontos no mapa.
+2. Em **Tarifas de entrega**, configure e simule os preços de Normal e Expressa. Publique a versão aprovada para disponibilizar viagens avulsas. As regras de teste ficam fora do tarifário de produção.
+3. Em **Nova encomenda**, o cliente percorre quatro passos — Locais, Encomenda, Serviço e Pagamento. A seta permite voltar ao passo anterior conservando os dados. **Pedir recolha** inclui um passo inicial para o estabelecimento.
+4. A administração acompanha os pedidos prontos para atribuição. Os estafetas elegíveis recebem ofertas e o cliente é avisado quando um estafeta aceita. Consulte [Avisos de encomendas](docs/AVISOS.md) para configurar Web Push, Firebase e as permissões dos aparelhos.
 
-## Publicar (Cloudflare e Neon)
+Os limites de referência são **15 kg** e **25 km por estrada** quando existe um percurso medido. Consulte `limits` na [configuração pública](https://levago.pages.dev/v1/config) para os limites da instalação. A cotação soma a base, o percurso medido e o adicional por quilograma iniciado acima do primeiro. Aplica-se o mínimo da modalidade. Sem percurso medido, a cotação por bairros não cobra quilómetros.
 
-A API corre num Cloudflare Worker (`levago-api`) e o site no Cloudflare Pages (`levago`). A base de dados é o Postgres no Neon.
-Pode publicar sozinho pelo GitHub em cada envio para `main`, ou à mão no painel da Cloudflare. Os passos estão em [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md).
+O **Básico** passou a incluir **uma entrega por 150 MT** na [migração 0017](api/db/0017_pacote_e_avisos.sql). Os direitos já adquiridos mantêm-se. Uma viagem abrangida por um pacote activo consome uma unidade sem abrir outro pagamento. O cancelamento permitido restitui a unidade. Fora da cobertura do pacote, a modalidade precisa de tarifa publicada.
 
-### Base de dados
+### Registar e activar um estafeta
 
-As tabelas estão em `api/db/`. Para aplicar as migrações a uma base nova:
+1. Em **Estafetas → Registar estafeta**, crie a conta ou indique o telemóvel de uma conta existente. A associação preserva a palavra-passe. O super administrador pode escolher **Registar interno** para uma pessoa sem comissão por viagem.
+2. Em **Anexar documento**, escolha o tipo de ficheiro. Para uma bicicleta são necessários BI e fotografia. Para uma motorizada são também necessários carta de condução e livrete da motorizada.
+3. Abra **Rever** para cada documento. Ao aprovar o último documento obrigatório, o super administrador pode escolher **Aprovar e activar estafeta**. Confira o veículo antes de confirmar. Também pode concluir a aprovação pela ficha depois da revisão individual.
+4. Para mudar o vínculo de uma pessoa sem tarefas em curso, abra a ficha, seleccione **Alterar vínculo** e confirme em **Guardar vínculo**. Os ganhos anteriores ficam intactos.
+
+### Pagamentos e carteiras
+
+A [configuração da PaySuite](docs/CLOUDFLARE.md#configurar-a-paysuite) controla a disponibilidade do checkout. A activação dos movimentos da carteira é independente. A confirmação de um pagamento exige verificação da transacção pelo servidor.
+
+| Onde consultar | O que aparece |
+| --- | --- |
+| **Financeiro → Carteira principal** | Entradas brutas, taxa estimada da PaySuite, remuneração dos estafetas, ajustes, reservas e limite de levantamento da LevaGo. O super administrador pode consultar o extracto da PaySuite e usar **Levantar** quando os movimentos estão activos. |
+| **Carteiras dos estafetas → Ver viagens** | Entregas concluídas, valores por liquidar, transferidos para a carteira e liquidados directamente. Os depósitos pessoais ficam fora deste resumo. |
+| **Minha carteira → Ganhos por viagem** | Cada estafeta vê as suas próprias entregas, o valor recebido e o estado da liquidação. |
+
+Em **Ajustar taxas**, simule uma entrega antes de guardar. O independente recebe a percentagem complementar à da LevaGo, o próprio recebe o valor contratado por entrega e o interno recebe zero de comissão. A estimativa da PaySuite é configurada separadamente e fica associada ao pagamento quando este é iniciado. Uma taxa de levantamento do prestador pode reduzir o montante recebido. Veja [Carteiras e taxas](docs/CARTEIRA.md) para o cálculo e as permissões.
+
+### Documentos e ocorrências
+
+Em **Perfil**, clientes e estafetas podem guardar ou remover a fotografia da conta. Os documentos do estafeta ficam em **Candidatura e documentos**. Use **Reportar problema** para juntar até seis imagens ou PDFs por envio. Cada PDF pode ter até 4 MB. A recolha e a entrega aceitam apenas fotografias da embalagem. Partilhe cada código de confirmação só com a pessoa que o deve usar e no momento indicado.
+
+## Instalação e publicação
+
+| Componente | Tecnologia e guia |
+| --- | --- |
+| [web/](web/) e [functions/](functions/) | React, PWA e API em `/v1` no Cloudflare Pages. [Publicação por ZIP ou por GitHub](docs/CLOUDFLARE.md). |
+| [api/](api/) | Hono, Cloudflare Workers e PostgreSQL no Neon. O Worker autónomo executa as tarefas agendadas a cada 15 minutos. |
+| [mobile/](mobile/) | Flutter para Android, com o identificador `mz.levago.levago.nova`. [Preparar e verificar o APK](mobile/README.md) ou [gerar o AAB para a Google Play](docs/google-play/README.md). |
+
+O ZIP do Pages contém o site e a API. Uma alteração nativa no Android, como o nome no ecrã do telemóvel ou a configuração do Firebase, requer uma nova compilação assinada.
+
+### Base de dados e ambientes
+
+Na raiz do repositório, use Node.js 22 e `npm ci`. Antes da publicação manual, defina `DATABASE_URL` no ambiente seguro do terminal e execute `npm run db:migrate -w api`. O comando aplica apenas as [migrações](api/db/) pendentes, por ordem, e regista cada uma em `schema_migrations`.
+
+| Migração | Efeito |
+| --- | --- |
+| [0017](api/db/0017_pacote_e_avisos.sql) | Pacote Básico e avisos de pedidos. |
+| [0018](api/db/0018_isolar_sandbox.sql) | Isolamento dos movimentos de Sandbox e Live. |
+| [0019](api/db/0019_taxas_paysuite_adm.sql) | Taxa de recebimento no cálculo do limite da carteira principal. |
+| [0020](api/db/0020_estafetas_internos.sql) | Vínculo interno, remuneração por viagem e taxa de recebimento ajustável. |
+
+Em produção, use `ENVIRONMENT=production` e apenas `db:migrate`. Os relatórios e as liquidações devem consultar as vistas `payment_intents`, `subscriptions`, `invoices`, `refunds`, `express_credits` e `earnings_ledger`. Se o isolamento detectar recebimentos reais ou ganhos já transferidos nos registos a separar, a transacção é interrompida para reconciliação. O modo Live da LevaGo, por si só, não confirma a modalidade da conta PaySuite.
+
+### Primeiro administrador
+
+Crie uma conta em [Registo](https://levago.pages.dev/cliente/registo) na instalação pretendida. Com `DATABASE_URL` dessa instalação, substitua o número de exemplo pelo da conta autorizada e execute uma única vez na raiz do projecto.
 
 ```bash
-cd api
-DATABASE_URL='postgres://...' npm run db:migrate   # tabelas
-ENVIRONMENT=staging DATABASE_URL='postgres://...' npm run db:seed      # zona e tarifa de teste (só staging)
+npm run make-admin -w api -- +258841234567
 ```
 
-### Separação dos pagamentos
-
-A migração `0018_isolar_sandbox.sql` inicia a base em Live. Em produção use `ENVIRONMENT=production` e apenas `db:migrate`. O modo Live da LevaGo não certifica o tipo de conta nem as taxas do prestador.
-
-Para simular pagamentos, use outra base, vazia, com `ENVIRONMENT=staging` e `db:seed`. Não copie credenciais, clientes nem movimentos da produção. Em desenvolvimento e staging a API desliga a PaySuite. Nos testes automáticos o prestador é simulado localmente.
-
-Os relatórios financeiros e as liquidações devem consultar as vistas `payment_intents`, `subscriptions`, `invoices`, `refunds`, `express_credits` e `earnings_ledger`. As tabelas subjacentes conservam o histórico isolado. Se a migração detectar recebimentos reais ou ganhos já transferidos nos registos a separar, a transacção é interrompida para reconciliação.
-
-### Tarefas periódicas
-
-A API cancela pedidos por pagar, expira subscrições e limpa dados antigos. Na Cloudflare corre a cada 15 minutos pelo agendador do Worker (`api/wrangler.toml`).
-
-## Viagens incluídas e avulsas
-
-Com uma subscrição activa, a aplicação usa uma viagem por envio ou recolha abrangido pelas condições contratadas, incluindo Expressa quando prevista no pacote. A confirmação não abre a PaySuite. O cancelamento permitido restitui a viagem.
-
-Sem saldo, com subscrição pendente ou expirada, ou fora das condições do pacote, o cliente vê o preço da viagem e decide se quer pagar. O primeiro quilograma está incluído. O adicional é calculado por kg iniciado.
-
-Em **Admin → Tarifas**, edite as duas modalidades, simule os valores e publique a nova versão aprovada. A tabela de teste não activa cobranças em produção. A migração `0013_viagens_incluidas.sql` permite usar o pacote mesmo numa instalação sem qualquer versão publicada. Os pedidos e pagamentos anteriores mantêm o seu histórico.
-
-## Enviar imagens e documentos
-
-- O cliente e o estafeta podem guardar ou remover a fotografia em **Perfil**. A fotografia pertence à conta e fica separada dos comprovativos e do processo de candidatura.
-- Em **Estafeta → Perfil → Candidatura e documentos**, escolha o tipo de documento, seleccione um ficheiro e confirme o envio. O ADM pode fazer o mesmo na ficha da candidatura.
-- Nos pedidos, use **Reportar problema** para juntar até seis imagens ou PDFs por envio. A recolha e a entrega aceitam apenas fotografias da embalagem.
-- O site reduz imagens grandes antes do envio. Cada PDF deve ter até 4 MB. Os ficheiros aceites são JPG, PNG, WEBP e, onde indicado, PDF.
-
-## Registar e activar um estafeta
-
-1. Em **Admin → Estafetas → Registar estafeta**, crie uma conta ou indique o telemóvel de uma conta existente. A associação mantém a palavra-passe actual.
-2. Na ficha, use **Anexar documento** e confira o tipo de cada ficheiro. Para uma bicicleta são necessários BI e fotografia. Para uma motorizada são ainda necessários carta de condução e livrete da própria motorizada.
-3. Abra **Rever** em cada documento. A aprovação individual grava a decisão sobre esse ficheiro. Um segundo BI não substitui a fotografia.
-4. Ao rever o último documento obrigatório, o super ADM pode escolher **Aprovar e activar estafeta**. Confira o veículo antes de confirmar, em especial se tiver sido rejeitado. A operação valida o documento, aprova o veículo e activa a conta numa só transacção. Também é possível concluir a aprovação pela ficha depois de validar os documentos separadamente.
-
-## Primeiro administrador
-
-1. Crie uma conta normal no site, em `/cliente/registo`.
-2. Dê o papel de administrador a essa conta:
-
-   ```bash
-   cd api
-   DATABASE_URL='postgres://...' npm run make-admin -- +258841234567
-   ```
-
-3. Entre em `/admin` com o mesmo telemóvel e palavra-passe.
+O comando atribui os papéis de administrador e super administrador. Entre em `/admin` com as credenciais da conta. O registo é directo e o e-mail é opcional. A [recuperação de acesso](docs/CLOUDFLARE.md#registo-e-recuperação-de-acesso) usa o e-mail associado ou SMS para contas só com telemóvel.
 
 ## Desenvolvimento local
 
-Precisa de Node 22.
+Use uma base PostgreSQL vazia e exclusiva para desenvolvimento, sem credenciais, clientes nem movimentos de produção. Em desenvolvimento e staging a API desliga a PaySuite.
 
 ```bash
-npm install
-cd api
-cp .env.example .env.local   # DATABASE_URL de um Postgres local
-npm run db:migrate
-ENVIRONMENT=dev npm run db:seed
-npm run dev                  # API em http://localhost:8787
+npm ci
+cp -n api/.env.example api/.env.local
+cp -n web/.env.example web/.env.local
 ```
 
-Noutro terminal:
+Ajuste `api/.env.local` para a base local e confirme `ENVIRONMENT=dev`. Na raiz, carregue o mesmo ficheiro nos comandos de preparação da base.
 
 ```bash
-cd web
-cp .env.example .env.local    # VITE_API_URL=http://localhost:8787
-npm run dev                   # site em http://localhost:5173
+(cd api && node --env-file=.env.local --import tsx scripts/migrate.ts --seed)
+npm run dev:api
 ```
 
-O registo cria a conta e inicia a sessão imediatamente. A recuperação da palavra-passe utiliza um código enviado ao e-mail associado ou por SMS quando a conta só tem telemóvel.
+Noutro terminal, execute `npm run dev:web`. A API fica em `http://localhost:8787` e o site em `http://localhost:5173`.
 
-## Testes
+### Testes
 
 ```bash
-cd api
-npx vitest run        # regras de negócio
-TEST_DATABASE_URL='postgres://postgres@localhost:5432/postgres' npm run test:e2e   # fluxo completo com uma base temporária
+npm run typecheck -w api
+npm test
+python3 -B mobile/tool/test_prepare_apk.py
+npx playwright install chromium
+TEST_DATABASE_URL='postgres://postgres@localhost:5432/postgres' npm run test:e2e -w api
 ```
 
-## Segurança
+A conta de testes precisa de poder criar uma base temporária. Os testes de pagamentos usam respostas simuladas. Para repetir o fluxo no ambiente do Worker, defina também `E2E_RUNTIME=workers` e `E2E_DB_DRIVER=http`. Consulte o [fluxo de testes](.github/workflows/test.yml).
 
-- Nunca coloque tokens ou chaves no código nem no repositório. Use apenas os segredos do GitHub e da Cloudflare.
-- As palavras-passe usam PBKDF2. As sessões guardam só o hash do token.
-- O PIN de pagamento nunca é guardado.
-- Os estados finais da encomenda não mudam. Todas as acções do Admin ficam na auditoria.
-
-## Pendências
-
-- Integração real com M-Pesa e e-Mola.
-- Provedor de SMS (variáveis `SMS_PROVIDER_URL` e `SMS_PROVIDER_KEY`).
-- Servidor de rotas próprio (o OSRM público serve só para testes).
-- Publicação de preços finais aprovados pela direcção para viagens avulsas.
-- Versão APK com Capacitor.
+Guarde tokens, chaves de assinatura, credenciais de serviço e ligações privadas fora do repositório. As palavras-passe usam PBKDF2 e apenas o resumo do token de sessão fica guardado. A LevaGo não guarda o PIN da carteira móvel.

@@ -2,7 +2,7 @@
 
 ## Publicação
 
-1. Aplicar as migrações com `npm run db:migrate -w api` na base de dados da aplicação. Na publicação automática isto já acontece antes do site. Para uma instalação manual, a nova migração é [0017_pacote_e_avisos.sql](../api/db/0017_pacote_e_avisos.sql). Executar uma única vez, numa transacção, depois da 0016.
+1. Aplicar as migrações com `npm run db:migrate -w api` na base de dados da aplicação. Na publicação automática isto já acontece antes do site. A [0017](../api/db/0017_pacote_e_avisos.sql) introduz os avisos e o pacote Básico. Na [instalação manual](CLOUDFLARE.md), aplique também as migrações posteriores em falta.
 2. Publicar o site com a API em `/v1`. O pacote **levago-site** da acção Cloudflare contém ambos. Os avisos no painel funcionam quando a aplicação está aberta, inclusive no APK anterior. Ao recuperar a ligação, a aplicação volta a consultar as encomendas válidas.
 3. Para receber avisos do sistema, escolher **Avisos de encomendas → Activar** na página inicial de cada painel e autorizar as notificações do dispositivo. O navegador precisa de suportar Web Push por HTTPS. No iPhone, abrir o site a partir do ecrã principal. A API cria uma chave VAPID uma única vez. Guardar a tabela privada `alert_vapid` nas cópias de segurança.
 4. A versão Android com notificações nativas precisa de um APK novo. Sem Firebase, a sincronização periódica usa o WorkManager com rede disponível, num intervalo mínimo de 15 minutos. O Android pode adiá-la para poupar bateria. Uma aplicação forçada a parar precisa de ser reaberta.

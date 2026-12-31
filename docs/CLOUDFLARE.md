@@ -1,25 +1,44 @@
-# Publicar o LevaGo na Cloudflare
+# Publicar a LevaGo na Cloudflare
 
-O LevaGo tem 2 partes na Cloudflare (conta `e05eeae53ace56c96df2f49e36c750a5`):
+O projecto Pages `levago` serve o site e a [API no mesmo endereço](https://levago.pages.dev/v1/config). O Worker autónomo `levago-api` também serve a API e executa tarefas agendadas de 15 em 15 minutos. Ambos usam PostgreSQL no Neon. O APK abre o site do Pages.
 
-| Nome | Tipo | O que é |
-| --- | --- | --- |
-| `levago-api` | Worker | A API. A base de dados continua no Neon (Postgres). |
-| `levago` | Pages | O site (Cliente, Estafeta e Admin). A APK abre este site. |
+## Carregar o ZIP no Pages
 
-O site `levago` também tem a API dentro dele, em `/v1` (pasta `functions/`). Assim o site e a API usam o mesmo endereço, por exemplo `https://levago.pages.dev/v1/config`. O Worker `levago-api` só é preciso para a publicação manual pelo painel.
+1. Em [Actions → Cloudflare](https://github.com/thomasshelbykun-source/Leva-Go-2.0/actions/workflows/cloudflare.yml), abra **Run workflow**, seleccione `main`, desmarque **Publicar já** e marque **Disponibilizar o ZIP** para gerar o ficheiro sem alterar a instalação.
+2. Nas [versões do GitHub](https://github.com/thomasshelbykun-source/Leva-Go-2.0/releases), abra `cloudflare-<12 primeiros caracteres do commit>`. Descarregue **LevaGo-Cloudflare-Pages.zip**. Confira a soma SHA-256 indicada na versão. O ZIP deve conter `index.html`, `_worker.js`, `_routes.json` e `_headers` na raiz.
+3. Antes da primeira publicação ou de uma actualização com alterações à base, defina `DATABASE_URL` num terminal seguro. Na raiz do repositório execute `npm ci` e `npm run db:migrate -w api`. O comando só aplica migrações pendentes. As carteiras dos estafetas internos requerem [0020](../api/db/0020_estafetas_internos.sql). Em produção, nunca carregue os dados de teste.
+4. No painel da Cloudflare, abra **Workers & Pages → levago → Create deployment**. Escolha a produção e carregue o ZIP completo. Para um projecto novo de carregamento directo, escolha **Create → Pages → Upload assets**. Configure os parâmetros da tabela abaixo antes de testar.
+5. Confirme a versão em **Deployments**, abra a [página de boas-vindas](https://levago.pages.dev/cliente/boas-vindas) e consulte [`/v1/config`](https://levago.pages.dev/v1/config). Verifique `environment`, `app.maintenance`, `pricing_published`, `trip_rates` e `payment_methods.paysuite`. Estes campos descrevem a configuração. Para confirmar uma cobrança é necessário consultar a transacção correspondente.
 
-## 0. Projecto Pages ligado ao GitHub (o mais simples)
+Para instalar a partir de **Artifacts**, use o pacote `levago-site` da execução escolhida. O artefacto `levago-api` contém apenas o Worker autónomo. O carregamento do ZIP no Pages não actualiza esse Worker nem instala uma nova versão nativa do Android.
 
-1. Cloudflare > Workers & Pages > Create > Pages > Connect to Git > repositório `Leva-Go-2.0`. Nome do projecto: `levago`.
-2. Production branch: `main`. Framework preset: `None`.
-3. Build command: `npm run build`. Build output directory: `web/dist`. Root directory: deixe vazio.
-4. Save and Deploy.
-5. Depois, em Settings > Variables and Secrets, junte o segredo `DATABASE_URL`. Para recuperar a palavra-passe por e-mail, configure também `RESEND_API_KEY` e um remetente autorizado em `EMAIL_FROM`. Faça Retry deployment.
+## Configuração do serviço
 
-As definições `nodejs_compat`, `ENVIRONMENT` e `CORS_ORIGINS` vêm do ficheiro `wrangler.toml` na raiz.
+| Definição | Valor ou finalidade |
+| --- | --- |
+| Compatibilidade | `nodejs_compat`, data `2025-09-01` |
+| `ENVIRONMENT` | `production` para a base Live |
+| `CORS_ORIGINS` | `https://levago.pages.dev` para a instalação principal |
+| `DATABASE_URL` | Segredo com a ligação agrupada ao Neon |
+| `PAYSUITE_VAULT_KEY` | Segredo opcional para cifrar as credenciais guardadas pelo painel |
+| `FCM_SERVICE_ACCOUNT` | Segredo do servidor para os [avisos Android](AVISOS.md) |
+| `CRON_SECRET` | Segredo para autorizar a execução externa de tarefas periódicas |
 
-Há mais 2 formas de publicar. Pode usar todas.
+Se utilizar os dois serviços, mantenha a mesma configuração de produção, a mesma base e os mesmos segredos relevantes no Pages e no Worker. Sem um agendador, as tarefas periódicas do Pages dependem de tráfego.
+
+## Outras formas de publicar
+
+### GitHub Actions
+
+A [acção Cloudflare](../.github/workflows/cloudflare.yml) gera os pacotes quando recebe alterações em `main`, excepto as que afectam apenas o Android ou o fluxo do APK. Para publicação automática, guarde `CLOUDFLARE_API_TOKEN` e `DATABASE_URL` nos segredos de Actions. O token deve permitir editar Workers e Pages na conta da instalação. Configure também os segredos das integrações utilizadas. A publicação automática aplica primeiro as migrações. Sem o token, a acção apenas gera os pacotes.
+
+### Pages ligado ao Git
+
+Para um projecto com integração Git, seleccione a origem `Leva-Go-2.0`, ramo `main`, comando `npm run build` e pasta de saída `web/dist`. Deixe a raiz vazia e escolha **None** como predefinição de framework. O ficheiro [wrangler.toml](../wrangler.toml) define a compatibilidade e as variáveis públicas. Configure os segredos no painel e aplique as migrações antes da publicação. Evite activar dois métodos de publicação automática para a mesma instalação.
+
+### Worker autónomo
+
+Use o artefacto `levago-api` para actualizar o Worker `levago-api`. Configure o agendamento `*/15 * * * *` em **Triggers → Cron Triggers**. As definições de publicação pelo Wrangler estão em [api/wrangler.toml](../api/wrangler.toml).
 
 ## Registo e recuperação de acesso
 
@@ -27,34 +46,9 @@ O registo cria a conta e inicia a sessão directamente. O e-mail é opcional e, 
 
 Para recuperar a palavra-passe por e-mail, confirme um domínio no Resend, crie uma chave de API e guarde-a em `RESEND_API_KEY`. Configure `EMAIL_FROM` com um remetente desse domínio. Para contas só com telemóvel, configure `SMS_PROVIDER_URL` e `SMS_PROVIDER_KEY`. Guarde as chaves como segredos nos serviços que executam a API e volte a publicar depois da alteração.
 
-## 1. Publicação automática (GitHub)
+## Configurar a PaySuite
 
-Em cada envio para `main`, o GitHub publica a API e o site sozinho (`.github/workflows/cloudflare.yml`).
-Também pode correr à mão: GitHub > Actions > Cloudflare > Run workflow.
-
-Configurar 1 vez, em GitHub > Settings > Secrets and variables > Actions > Secrets:
-
-1. `CLOUDFLARE_API_TOKEN`: crie em Cloudflare > My Profile > API Tokens > Create Token > modelo "Edit Cloudflare Workers". Junte a permissão "Cloudflare Pages: Edit".
-2. `DATABASE_URL`: o endereço "pooled" da base Neon `levago` (está no painel do Neon: Connection string, opção "Pooled connection").
-3. `RESEND_API_KEY`: a chave do Resend para recuperar a palavra-passe por e-mail. O registo funciona sem esta chave.
-4. `CRON_SECRET` (opcional): um texto aleatório para chamar a limpeza à mão.
-
-Sem `CLOUDFLARE_API_TOKEN`, o GitHub não publica nada: só gera os pacotes da secção 2.
-
-## 2. Publicação manual (painel da Cloudflare)
-
-Cada execução do workflow "Cloudflare" gera 2 pacotes. Abra a execução em GitHub > Actions > Cloudflare e desça até "Artifacts":
-
-- `levago-site`: a pasta do site, já pronta.
-- `levago-api`: o ficheiro `worker.js` da API.
-
-Para gerar os pacotes sem publicar: Run workflow, desmarque "Publicar já", e carregue em Run.
-
-O pacote `levago-site` inclui a interface, a API compilada em `_worker.js` e o mapa de rotas. Os pedidos a `/v1` usam o próprio domínio. No projecto Pages, configure a compatibilidade `nodejs_compat` e o segredo `DATABASE_URL`. A conta PaySuite configura-se na administração da LevaGo. Para aplicar as alterações ao esquema antes de publicar, execute `npm run db:migrate -w api` com a ligação à base da LevaGo. A publicação automática já inclui esta etapa.
-
-### Configurar a PaySuite
-
-1. Entre na LevaGo como super-administrador e abra **Administração → PaySuite**.
+1. Entre na LevaGo como super-administrador e abra **Administração → Financeiro → PaySuite**.
 2. Copie o **Token da API** da conta comercial da LevaGo em **Settings → API Access** na PaySuite.
 3. Se tiver o **Segredo do webhook** que assina as notificações desta conta, cole-o para activar confirmações assinadas. Com o token da API, a LevaGo também consulta directamente os seus pagamentos. Pode conservar o webhook predefinido da UquiorraPay e usar um token da API próprio para cada aplicação. Em cada pagamento, a LevaGo envia o seu endereço `https://levago.pages.dev/v1/payments/webhook/paysuite`. [Documentação da PaySuite](https://paysuite.tech/docs/#webhooks)
 4. Marque **Ligar PaySuite** e carregue em **Guardar PaySuite**. Também pode guardar uma chave de cada vez com o interruptor desligado. Deixar um campo vazio conserva o valor gravado.
@@ -64,38 +58,3 @@ O interruptor controla novos checkouts de entregas e pacotes. Ao reabrir o pagam
 As chaves introduzidas no painel ficam cifradas com AES-GCM no Neon. O servidor usa HKDF com a palavra-passe da ligação privada do Neon ou, quando definido, o segredo dedicado `PAYSUITE_VAULT_KEY`. Pages e Worker devem usar as mesmas credenciais de cofre e o mesmo `ENVIRONMENT`. Para mudar a chave do cofre ou a palavra-passe do Neon, tenha à mão as credenciais da PaySuite para as voltar a gravar. Pode definir uma chave de cofre aleatória independente e regravar ambos os campos antes de rodar a palavra-passe do Neon. As instalações que já tenham token e segredo nos bindings continuam a funcionar.
 
 Para consultar o extracto e activar os movimentos da carteira, siga o [guia das carteiras](CARTEIRA.md). A activação da carteira é separada dos checkouts de encomendas e pacotes.
-
-### Subir o site
-
-1. Descarregue `levago-site` e descomprima.
-2. Cloudflare > Workers & Pages > `levago` > Create deployment (na primeira vez: Create > Pages > Upload assets, nome `levago`).
-3. Arraste a pasta descomprimida e carregue em Deploy.
-
-### Subir a API
-
-1. Descarregue `levago-api` e descomprima: fica o ficheiro `worker.js`.
-2. Cloudflare > Workers & Pages > `levago-api` > Edit code (na primeira vez: Create > Worker > nome `levago-api` > Deploy, e depois Edit code).
-3. Apague o código que lá está, cole o conteúdo de `worker.js` e carregue em Deploy.
-
-Na primeira vez, configure também o Worker `levago-api` em Settings:
-
-- Runtime > Compatibility flags: `nodejs_compat`. Compatibility date: `2025-09-01`.
-- Variables and Secrets:
-  - `ENVIRONMENT` = `production`
-  - `CORS_ORIGINS` = o endereço do site, por exemplo `https://levago.pages.dev`
-  - `DATABASE_URL` (tipo Secret) = endereço "pooled" do Neon
-  - `RESEND_API_KEY` (tipo Secret)
-- Triggers > Cron Triggers: `*/15 * * * *` (limpeza a cada 15 minutos).
-
-A publicação automática repõe `ENVIRONMENT`, `CORS_ORIGINS`, o cron e as flags a partir de `api/wrangler.toml`. Os segredos nunca são apagados.
-
-## Publicar a partir do computador
-
-Com Node 22, na pasta do projecto:
-
-```bash
-npm install
-npx --prefix api wrangler login
-npm run deploy:api
-npm run deploy:site
-```
